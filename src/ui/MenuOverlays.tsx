@@ -335,7 +335,7 @@ export function MenuOverlays({
               🚡 Drop In — Free Ride
             </button>
             <button type="button" className="cta-secondary" onClick={onStartComp}>
-              🏆 Start {RUNS_PER_PLAYER}-Run Comp ({playerCount}P)
+              🏆 Start 3-Mode Comp ({playerCount}P · Park → Big Mtn → Arcade)
             </button>
           </div>
         </div>
@@ -346,17 +346,23 @@ export function MenuOverlays({
   // ── 2. COMP READY SCREEN ───────────────────────────────────────────────
   if (screen === "ready") {
     const activePlayer = players[currentPlayerIdx];
+    const modeLabel =
+      rideStyle === "park"
+        ? "🛹 SLOPESTYLE PARK"
+        : rideStyle === "big_mtn"
+          ? "🏔️ BIG MOUNTAIN"
+          : "⚡ ARCADE RUN";
     return (
       <div className="comp-backdrop">
         <div className="comp-modal comp-compact-modal">
           <div className="comp-badge">
-            ROUND {currentRound} OF {RUNS_PER_PLAYER} · SUMMIT CHAIRLIFT
+            ROUND {currentRound} OF {RUNS_PER_PLAYER} · {modeLabel}
           </div>
           <h2 className="comp-title" style={{ color: activePlayer?.color ?? "#38bdf8" }}>
             {activePlayer?.name ?? "Rider"} — Ready at the Summit!
           </h2>
           <p className="comp-sub">
-            Switch Ski / Board or change your Board Shape below before unloading off the lift.
+            Judges score fast run times + jumps/tricks points minus crash deductions. Pick your discipline before dropping in!
           </p>
 
           <div className="discipline-toggle-grid">
@@ -444,6 +450,10 @@ export function MenuOverlays({
               <span>Bears Evaded</span>
               <strong>🐻 {run.bearsEvaded}</strong>
             </div>
+            <div className="summary-stat">
+              <span>Crashes</span>
+              <strong>💥 {run.crashes}</strong>
+            </div>
           </div>
 
           <div className="comp-cta-row">
@@ -462,17 +472,28 @@ export function MenuOverlays({
   // ── 4. COMP PODIUM ─────────────────────────────────────────────────────
   if (screen === "podium") {
     const standings = [...players]
-      .map((p) => ({
-        ...p,
-        totalPts: p.runs.reduce((acc, r) => acc + r.totalPoints, 0),
-        bestRun: Math.max(0, ...p.runs.map((r) => r.totalPoints)),
-      }))
-      .sort((a, b) => b.totalPts - a.totalPts);
+      .map((p) => {
+        const totalPts = p.runs.reduce((acc, r) => acc + r.totalPoints, 0);
+        const totalJudge = p.runs.reduce((acc, r) => acc + r.judgeRating, 0);
+        const avgJudge = p.runs.length > 0 ? totalJudge / p.runs.length : 0;
+        const bestTime =
+          p.runs.length > 0 ? Math.min(...p.runs.map((r) => r.runTimeSec)) : 0;
+        const totalCrashes = p.runs.reduce((acc, r) => acc + r.crashes, 0);
+        return {
+          ...p,
+          totalPts,
+          totalJudge,
+          avgJudge,
+          bestTime,
+          totalCrashes,
+        };
+      })
+      .sort((a, b) => b.totalJudge - a.totalJudge || b.totalPts - a.totalPts);
 
     return (
       <div className="comp-backdrop">
         <div className="comp-modal comp-compact-modal">
-          <div className="comp-badge">🏆 SNOW LAB ALPINE COMP PODIUM</div>
+          <div className="comp-badge">🏆 SNOW LAB 3-MODE COMP PODIUM (PARK · BIG MTN · ARCADE)</div>
           <h2 className="comp-title">{standings[0]?.name ?? "Champion"} Takes the Summit!</h2>
 
           <div className="podium-list">
@@ -481,7 +502,9 @@ export function MenuOverlays({
                 <span className="podium-rank">#{idx + 1}</span>
                 <span className="roster-dot" style={{ background: p.color }} />
                 <strong className="podium-name">{p.name}</strong>
-                <span className="podium-pts">{p.totalPts.toLocaleString()} pts</span>
+                <span className="podium-pts">
+                  ⭐ {p.avgJudge.toFixed(1)}/10 · {p.totalPts.toLocaleString()} pts · ⏱ {p.bestTime.toFixed(1)}s · 💥 {p.totalCrashes}
+                </span>
               </div>
             ))}
           </div>

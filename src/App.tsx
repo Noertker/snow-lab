@@ -45,7 +45,11 @@ const DEFAULT_GEAR: GearConfig = {
 };
 
 const CAMERA_CYCLE: CameraMode[] = ["chase", "big_line"];
-const COMP_ROTATION: MountainPresetId[] = ["bluebird", "powder", "alpenglow"];
+const COMP_STAGES: { rideStyle: RideStyle; presetId: MountainPresetId; label: string }[] = [
+  { rideStyle: "park", presetId: "bluebird", label: "🛹 Park" },
+  { rideStyle: "big_mtn", presetId: "powder", label: "🏔️ Big Mtn" },
+  { rideStyle: "arcade", presetId: "alpenglow", label: "⚡ Arcade" },
+];
 
 export function App() {
   const [mountain, setMountain] = useState<MountainConfig>({ ...MOUNTAIN_PRESETS.bluebird.config });
@@ -174,14 +178,16 @@ export function App() {
       discipline: gear.discipline,
       runs: [],
     }));
-    const firstCfg = { ...MOUNTAIN_PRESETS[COMP_ROTATION[0]].config };
+    const firstStage = COMP_STAGES[0];
+    const firstCfg = { ...MOUNTAIN_PRESETS[firstStage.presetId].config };
     setMountain(firstCfg);
+    setRideStyle(firstStage.rideStyle);
     setGameMode("comp");
     setPlayers(roster);
     setCurrentPlayerIdx(0);
     setCurrentRound(1);
     setLastRunResult(null);
-    resetToSummit(firstCfg, gear.discipline);
+    resetToSummit(firstCfg, gear.discipline, firstStage.rideStyle);
     setScreen("ready");
   }, [playerCount, playerNames, gear.discipline, resetToSummit]);
 
@@ -203,23 +209,26 @@ export function App() {
     }
     const nextIdx = (currentPlayerIdx + 1) % players.length;
     const nextRound = nextIdx === 0 ? currentRound + 1 : currentRound;
-    const presetId = COMP_ROTATION[(nextRound - 1) % COMP_ROTATION.length];
-    const roundCfg = { ...MOUNTAIN_PRESETS[presetId].config };
+    const stage = COMP_STAGES[(nextRound - 1) % COMP_STAGES.length];
+    const roundCfg = { ...MOUNTAIN_PRESETS[stage.presetId].config };
     setMountain(roundCfg);
+    setRideStyle(stage.rideStyle);
     setCurrentPlayerIdx(nextIdx);
     setCurrentRound(nextRound);
-    resetToSummit(roundCfg, gear.discipline);
+    resetToSummit(roundCfg, gear.discipline, stage.rideStyle);
     setScreen("ready");
   }, [gameMode, players, currentPlayerIdx, currentRound, gear.discipline, resetToSummit]);
 
   const handleRematch = useCallback(() => {
-    const firstCfg = { ...MOUNTAIN_PRESETS[COMP_ROTATION[0]].config };
+    const firstStage = COMP_STAGES[0];
+    const firstCfg = { ...MOUNTAIN_PRESETS[firstStage.presetId].config };
     setMountain(firstCfg);
+    setRideStyle(firstStage.rideStyle);
     setPlayers((prev) => prev.map((p) => ({ ...p, runs: [] })));
     setCurrentPlayerIdx(0);
     setCurrentRound(1);
     setLastRunResult(null);
-    resetToSummit(firstCfg, gear.discipline);
+    resetToSummit(firstCfg, gear.discipline, firstStage.rideStyle);
     setScreen("ready");
   }, [gear.discipline, resetToSummit]);
 

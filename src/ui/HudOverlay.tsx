@@ -855,6 +855,7 @@ export function HudOverlay({
                   <span title="Jerrys Bonked">🤡 {hudState.jerrysBonked}</span>
                 </>
               )}
+              <span title="Crashes">💥 {hudState.crashes}</span>
             </div>
 
             {rideStyle !== "park" && (

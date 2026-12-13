@@ -519,24 +519,34 @@ function finalizeRun(
     s.caughtBaseLift = true;
     awardPoints(s, 1500, false);
   }
-  const timeBonus = Math.max(0, Math.round((88 - s.runTimeSec) * 16));
+  // Faster descent earns a clear Speed Time Bonus (42s = max bonus, 92s+ = 0)
+  const timeNorm = clamp((92 - s.runTimeSec) / (92 - 42), 0, 1);
+  const timeBonus = Math.round(timeNorm * 1400);
   awardPoints(s, timeBonus, false);
 
-  const rawJudge =
-    3.4 +
-    Math.min(2.0, s.perfectBoosts * 0.22 + s.shapedTurns * 0.08) +
-    Math.min(
-      1.9,
-      s.gatesCleared * 0.16 +
-        s.chutesThreaded * 0.42 +
-        s.cliffsDropped * 0.55 +
-        s.railsGrinded * 0.35 +
-        s.grabsLanded * 0.32,
-    ) +
-    Math.min(1.1, s.jerrysBonked * 0.35 + s.treesThreaded * 0.12) +
-    Math.min(0.9, (s.maxSpeedKmh / 75) * 0.9) +
-    (caughtLift ? 0.9 : 0.2) -
-    Math.min(2.8, s.crashes * 0.85);
+  // Judges' Rating (0.0 – 10.0):
+  //   • Base: 2.0
+  //   • Points & Freestyle Tricks (up to 5.4 — straightlining without jumps/rails/cliffs can't beat sending it!)
+  //   • Fastest Run Time (up to 2.2 — faster descent directly improves your judge score)
+  //   • Base Chairlift Finish: +0.4
+  //   • Crash Deductions: -1.15 per crash (hurts judge rating sharply!)
+  const pointsScore = Math.min(3.4, (s.runScore / 6800) * 3.4);
+  const trickScore = Math.min(
+    2.0,
+    s.airsLanded * 0.34 +
+      s.grabsLanded * 0.32 +
+      s.railsGrinded * 0.38 +
+      s.cliffsDropped * 0.48 +
+      s.sweetSpotsLanded * 0.42 +
+      s.chutesThreaded * 0.32 +
+      s.gatesCleared * 0.14 +
+      s.jerrysBonked * 0.16,
+  );
+  const speedTimeScore = timeNorm * 2.2;
+  const liftFinishBonus = caughtLift ? 0.4 : 0;
+  const crashDeduction = Math.min(4.6, s.crashes * 1.15);
+
+  const rawJudge = 2.0 + pointsScore + trickScore + speedTimeScore + liftFinishBonus - crashDeduction;
   const judgeRating = Number(clamp(rawJudge, 1.0, 10.0).toFixed(1));
 
   let highlight = "Clean Alpine Run!";
