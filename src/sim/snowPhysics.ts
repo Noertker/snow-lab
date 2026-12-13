@@ -504,9 +504,9 @@ function finalizeRun(
 
   let highlight = "Clean Alpine Run!";
   if (s.cliffsDropped >= 2 && s.chutesThreaded >= 2) {
-    highlight = `🦅 Big Mountain Legend — ${s.cliffsDropped} Cliff Drops (max ${s.biggestCliffM.toFixed(1)}m) & ${s.chutesThreaded} Couloirs!`;
+    highlight = `🦅 Big Mountain Legend — ${s.cliffsDropped} Cliff Drops & ${s.chutesThreaded} Couloirs!`;
   } else if (s.cliffsDropped >= 2) {
-    highlight = `🦅 Huge Cliff Sender — Dropped ${s.cliffsDropped} Cliffs (Biggest ${s.biggestCliffM.toFixed(1)}m)!`;
+    highlight = `🦅 Big Cliff Sender — Dropped ${s.cliffsDropped} Cliffs!`;
   } else if (s.chutesThreaded >= 3) {
     highlight = `🪨 Couloir Master — Straightlined ${s.chutesThreaded} Steep Chutes!`;
   } else if (s.grabsLanded >= 2) {
@@ -1482,7 +1482,7 @@ export function stepSnowPhysics(
           setBanner(
             s,
             isRealCliffDrop
-              ? `🦅 STOMPED ${verticalCliffDropM.toFixed(1)}m CLIFF ${flipStr}${spinStr}${grabStr}! +${airPts}`
+              ? `🦅 STOMPED CLIFF ${flipStr}${spinStr}${grabStr}! +${airPts}`
               : hitSweetSpot
                 ? `🎯 SWEET SPOT STOMP! ${flipStr}${spinStr}${grabStr}+${airPts}`
                 : knuckledShort

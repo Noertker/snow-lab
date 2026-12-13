@@ -153,7 +153,7 @@ export function HudOverlay({
     leftLabel = "🏔️ AIRBORNE — HOLD [SPACE] GRAB · ←/→ SPIN";
     leftPct = Math.min(100, (hudState.airHeightM / 7) * 100);
     leftFillClass = "fill-gold";
-    leftRightText = `${hudState.airHeightM.toFixed(1)}m`;
+    leftRightText = "IN AIR";
   } else if (hudState.onJumpRamp) {
     const aligned = hudState.lipAlignment >= 0.62;
     leftLabel = aligned
@@ -887,10 +887,6 @@ export function HudOverlay({
               <strong>{Math.round(hudState.speedKmh)} km/h</strong>
             </div>
             <div className="tel-item">
-              <span>VERT DROP</span>
-              <strong>{Math.round(hudState.verticalDropM)} m</strong>
-            </div>
-            <div className="tel-item">
               <span>
                 {rideStyle === "park"
                   ? "SWEET SPOTS"
@@ -907,16 +903,10 @@ export function HudOverlay({
               </strong>
             </div>
             <div className="tel-item">
-              <span>
-                {rideStyle === "park"
-                  ? "RAILS / AIR"
-                  : rideStyle === "arcade"
-                    ? "RAILS / AIR"
-                    : "BIGGEST DROP"}
-              </span>
+              <span>{rideStyle === "big_mtn" ? "AIRS / GRABS" : "RAILS / AIR"}</span>
               <strong>
                 {rideStyle === "big_mtn"
-                  ? `${hudState.biggestCliffM.toFixed(1)} m`
+                  ? `🏔️ ${hudState.airsLanded} · ✋ ${hudState.grabsLanded}`
                   : `🛹 ${hudState.railsGrinded} · 🏔️ ${hudState.airsLanded}`}
               </strong>
             </div>

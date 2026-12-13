@@ -45,10 +45,10 @@ const DEFAULT_GEAR: GearConfig = {
 };
 
 const CAMERA_CYCLE: CameraMode[] = ["big_line", "chase", "wide", "pov"];
-const COMP_ROTATION: MountainPresetId[] = ["chutes", "moguls", "powder"];
+const COMP_ROTATION: MountainPresetId[] = ["bluebird", "powder", "alpenglow"];
 
 export function App() {
-  const [mountain, setMountain] = useState<MountainConfig>({ ...MOUNTAIN_PRESETS.chutes.config });
+  const [mountain, setMountain] = useState<MountainConfig>({ ...MOUNTAIN_PRESETS.bluebird.config });
   const [gear, setGear] = useState<GearConfig>(DEFAULT_GEAR);
   const [rideStyle, setRideStyle] = useState<RideStyle>("big_mtn");
   const [cameraMode, setCameraMode] = useState<CameraMode>("big_line");
@@ -75,12 +75,12 @@ export function App() {
   const processedRunIdRef = useRef(0);
 
   const initialWorldRef = useRef(
-    generateMountainWorld(MOUNTAIN_PRESETS.chutes.config, seedRef.current, "big_mtn"),
+    generateMountainWorld(MOUNTAIN_PRESETS.bluebird.config, seedRef.current, "big_mtn"),
   );
   const simCtxRef = useRef<SnowSimContext>(createSnowSimContext(initialWorldRef.current));
   const simStateRef = useRef<SnowSimState>(
     createInitialSnowState(
-      MOUNTAIN_PRESETS.chutes.config,
+      MOUNTAIN_PRESETS.bluebird.config,
       DEFAULT_GEAR.discipline,
       initialWorldRef.current,
       0,

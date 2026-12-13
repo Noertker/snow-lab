@@ -185,7 +185,7 @@ export function MenuOverlays({
               <span>🦅 Drop Big Mtn Cliffs &amp; Chutes</span>
               <span>🎯 Nail Park Lip Trajectory &amp; Rails</span>
               <span>❄️ Bonk Chasing Bears &amp; Jerrys</span>
-              <span>🚡 Finish in Base Lift Gate (+1,500)</span>
+              <span>🚡 Finish in Base Lift Gate</span>
             </div>
           </div>
 
@@ -238,24 +238,22 @@ export function MenuOverlays({
             </div>
           </div>
 
-          {/* Mountain Preset Picker */}
+          {/* Simplified Mountain Condition Picker */}
           <div className="comp-section">
             <div className="comp-label-row">
               <span>MOUNTAIN CONDITION</span>
-              <span>Choose your alpine run</span>
+              <span>Snow &amp; weather</span>
             </div>
-            <div className="spot-preset-grid">
+            <div className="comp-mini-pills">
               {MOUNTAIN_PRESET_LIST.map((mp) => (
                 <button
                   key={mp.id}
                   type="button"
-                  className={`spot-preset-btn ${activePresetId === mp.id ? "active" : ""}`}
+                  className={`mini-pill ${activePresetId === mp.id ? "active" : ""}`}
                   onClick={() => onSelectPreset(mp.id)}
+                  title={mp.subtitle}
                 >
-                  <strong>
-                    {mp.icon} {mp.name}
-                  </strong>
-                  <span>{mp.subtitle}</span>
+                  {mp.icon} {mp.name}
                 </button>
               ))}
             </div>
@@ -370,7 +368,7 @@ export function MenuOverlays({
               <span className="discipline-icon">🎿</span>
               <div>
                 <strong>Skiing</strong>
-                <small>Pole Plant Timing Boost</small>
+                <small>Hold SPACE tuck · Release jump</small>
               </div>
             </button>
             <button
@@ -381,7 +379,7 @@ export function MenuOverlays({
               <span className="discipline-icon">🏂</span>
               <div>
                 <strong>Snowboarding</strong>
-                <small>Crouch Pump &amp; Custom Shapes</small>
+                <small>Hold SPACE tuck · Custom Shapes</small>
               </div>
             </button>
           </div>
@@ -406,7 +404,7 @@ export function MenuOverlays({
       <div className="comp-backdrop">
         <div className="comp-modal comp-compact-modal">
           <div className="comp-badge">
-            {run.caughtBaseLift ? "🚡 BASE CHAIRLIFT CAUGHT (+1,500)" : "🏔️ BASE LODGE FINISH"}
+            {run.caughtBaseLift ? "🚡 BASE CHAIRLIFT CAUGHT" : "🏔️ BASE LODGE FINISH"}
           </div>
           <h2 className="comp-title" style={{ color: playerColor }}>
             {playerName} · {run.totalPoints.toLocaleString()} PTS
@@ -427,16 +425,12 @@ export function MenuOverlays({
               <strong>{run.maxSpeedKmh} km/h</strong>
             </div>
             <div className="summary-stat">
-              <span>{run.discipline === "ski" ? "Pole Plants" : "Crouch Pumps"}</span>
-              <strong>⚡ {run.perfectBoosts} (×{run.bestStreak})</strong>
-            </div>
-            <div className="summary-stat">
               <span>Cliffs / Chutes</span>
               <strong>🦅 {run.cliffsDropped} · 🪨 {run.chutesThreaded}</strong>
             </div>
             <div className="summary-stat">
-              <span>Biggest Cliff</span>
-              <strong>{run.biggestCliffM > 0 ? `${run.biggestCliffM.toFixed(1)} m` : `🛹 ${run.railsGrinded} rails`}</strong>
+              <span>Rails</span>
+              <strong>🛹 {run.railsGrinded}</strong>
             </div>
             <div className="summary-stat">
               <span>Airs / Grabs</span>

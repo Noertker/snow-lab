@@ -116,10 +116,10 @@ export const SKI_SHAPE_PRESETS: Record<
 export const MOUNTAIN_PRESETS: Record<MountainPresetId, MountainPreset> = {
   bluebird: {
     id: "bluebird",
-    name: "Bluebird Groomer",
+    name: "Bluebird",
     icon: "☀️",
-    subtitle: "Crisp corduroy · GS gates & park",
-    verticalLabel: "365m Vert · Fast Carve",
+    subtitle: "Crisp sun & fast snow",
+    verticalLabel: "Bluebird",
     config: {
       preset: "bluebird",
       slopeDeg: 17,
@@ -153,10 +153,10 @@ export const MOUNTAIN_PRESETS: Record<MountainPresetId, MountainPreset> = {
   },
   powder: {
     id: "powder",
-    name: "Deep Powder Bowl",
+    name: "Powder",
     icon: "❄️",
-    subtitle: "Blower pow · Steep pine glades",
-    verticalLabel: "420m Vert · Deep Pow",
+    subtitle: "Deep fresh snow",
+    verticalLabel: "Deep Pow",
     config: {
       preset: "powder",
       slopeDeg: 20.5,
@@ -190,10 +190,10 @@ export const MOUNTAIN_PRESETS: Record<MountainPresetId, MountainPreset> = {
   },
   moguls: {
     id: "moguls",
-    name: "Mogul Bumps",
+    name: "Moguls",
     icon: "⛰️",
-    subtitle: "Zipper-line bumps · Find your groove!",
-    verticalLabel: "435m Vert · Bump Run",
+    subtitle: "Zipper-line bumps",
+    verticalLabel: "Bump Run",
     config: {
       preset: "moguls",
       slopeDeg: 21.0,
@@ -264,10 +264,10 @@ export const MOUNTAIN_PRESETS: Record<MountainPresetId, MountainPreset> = {
   },
   alpenglow: {
     id: "alpenglow",
-    name: "Alpenglow Glades",
+    name: "Alpenglow",
     icon: "🌅",
-    subtitle: "Last-chair sunset · Rolling chutes",
-    verticalLabel: "395m Vert · Golden Hour",
+    subtitle: "Golden hour sunset",
+    verticalLabel: "Golden Hour",
     config: {
       preset: "alpenglow",
       slopeDeg: 18.8,
@@ -301,10 +301,10 @@ export const MOUNTAIN_PRESETS: Record<MountainPresetId, MountainPreset> = {
   },
   blizzard: {
     id: "blizzard",
-    name: "Blizzard Backcountry",
+    name: "Blizzard",
     icon: "🌨️",
-    subtitle: "Storm pow · Bears & wild Jerrys",
-    verticalLabel: "450m Vert · Double Black",
+    subtitle: "Heavy storm snow",
+    verticalLabel: "Storm Pow",
     config: {
       preset: "blizzard",
       slopeDeg: 22.5,
@@ -340,9 +340,8 @@ export const MOUNTAIN_PRESETS: Record<MountainPresetId, MountainPreset> = {
 
 export const MOUNTAIN_PRESET_LIST: MountainPreset[] = [
   MOUNTAIN_PRESETS.bluebird,
-  MOUNTAIN_PRESETS.chutes,
-  MOUNTAIN_PRESETS.moguls,
   MOUNTAIN_PRESETS.powder,
+  MOUNTAIN_PRESETS.moguls,
   MOUNTAIN_PRESETS.alpenglow,
   MOUNTAIN_PRESETS.blizzard,
 ];
