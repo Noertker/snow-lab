@@ -84,9 +84,9 @@ export function generateKickers(): KickerRamp[] {
       id: idx,
       x,
       z,
-      width: 7.4,
-      length: 12.2,
-      height: 2.25 + (idx % 2) * 0.55,
+      width: 7.2,
+      length: 9.2,
+      height: 1.45 + (idx % 2) * 0.32,
     };
   });
 }

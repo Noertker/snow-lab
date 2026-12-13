@@ -200,7 +200,7 @@ export function HudOverlay({
           ? "gauge-msg-hot"
           : "";
 
-  const snowballMeterPct = Math.min(100, (hudState.snowballChargePts / 1500) * 100);
+  const snowballMeterPct = Math.min(100, (hudState.snowballChargePts / 1200) * 100);
   const immunityActive = hudState.immunityTimer > 0;
   const immunityPct = immunityActive
     ? Math.min(100, (hudState.immunityTimer / Math.max(1, hudState.immunityDuration)) * 100)
@@ -767,7 +767,7 @@ export function HudOverlay({
               </span>
               <div className="snowball-right">
                 <span className="snowball-pts">
-                  Next Orb: {Math.round(hudState.snowballChargePts)}/1500
+                  Next Orb: {Math.round(hudState.snowballChargePts)}/1200
                 </span>
                 <button
                   type="button"

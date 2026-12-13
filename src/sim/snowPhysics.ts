@@ -25,8 +25,17 @@ import {
   sampleRailSurfaceY,
 } from "./mountainField";
 
-const SNOWBALL_MILESTONE_PTS = 1500;
+const SNOWBALL_MILESTONE_PTS = 1200;
 const GRAVITY = 9.81;
+const AIR_GRAVITY_MULT = 1.98;
+const MAX_FLOW_STREAK = 5;
+
+// Unified speed boost constants shared identically by Ski Pole Plant & Snowboard Crouch Pump!
+const UNIFIED_BOOST_DURATION = 0.68;
+const UNIFIED_BOOST_BASE_STRENGTH = 1.0;
+const UNIFIED_BOOST_STREAK_STRENGTH = 0.1;
+const UNIFIED_BOOST_BASE_KICK = 3.2;
+const UNIFIED_BOOST_STREAK_KICK = 0.22;
 
 export interface SnowSimContext {
   world: MountainWorld;
@@ -664,12 +673,12 @@ export function stepSnowPhysics(
       if (jumpTriggered) {
         s.onRail = false;
         s.activeRailId = -1;
-        s.airVy = 6.2;
+        s.airVy = 4.2;
         s.wasAirborne = true;
         s.airPeakHeightM = s.airHeightM;
         s.airSpinRad = 0;
         s.airSpinTotalRad = 0;
-        const popBonus = 260 + Math.round(s.railGrindPts);
+        const popBonus = 220 + Math.round(s.railGrindPts);
         awardPoints(s, popBonus, true);
         if (!rail.grinded) {
           rail.grinded = true;
@@ -822,8 +831,8 @@ export function stepSnowPhysics(
     s.headingRad = clamp(s.headingRad, -1.32, 1.32);
     s.airPitchTweak += (0 - s.airPitchTweak) * expDamp(12, dt);
   } else {
-    // Mid-air spins & pitch tweaks (scaled by Board/Ski Shape spin agility!)
-    const spinRate = steerInput * (isSki ? 5.3 : 5.9) * handling.spinAgilityMult;
+    // Mid-air spins & pitch tweaks (crisp rotation speed tuned for shorter realistic airtime!)
+    const spinRate = steerInput * (isSki ? 6.4 : 6.9) * handling.spinAgilityMult;
     s.airSpinRad += spinRate * dt;
     s.airSpinTotalRad += Math.abs(spinRate * dt);
     const pitchInput = (input.up ? 1 : 0) - (input.down ? 1 : 0);
@@ -835,7 +844,7 @@ export function stepSnowPhysics(
   const localSlopeRad = (terrain.slopeDeg * Math.PI) / 180;
   const slopeAccel = GRAVITY * Math.sin(localSlopeRad) * Math.max(0.18, cosHead) * 1.48;
 
-  const boostAccel = s.boostTimer > 0 ? (6.8 + s.boostStrength * 6.2) : 0;
+  const boostAccel = s.boostTimer > 0 ? (6.4 + s.boostStrength * 5.8) : 0;
   const tuckAccel = tucking && !isAirborne ? 2.4 : 0;
 
   const waxFactor = (0.88 + gear.waxSpeed * 0.24) * handling.speedMult;
@@ -853,7 +862,8 @@ export function stepSnowPhysics(
       s.speedMs * (snowDrag * s.speedMs * 0.12 + aeroDrag * s.speedMs * 0.08 + carveDrag + brakeDrag)) *
     dt;
 
-  const maxSpeedMs = (isSki ? 32.0 : 29.5) * waxFactor + (s.boostTimer > 0 ? 5.5 : 0);
+  // Matching top-speed ceiling so Ski Pole Plant & Snowboard Crouch Pump feel equally fast!
+  const maxSpeedMs = 31.0 * waxFactor + (s.boostTimer > 0 ? 5.0 : 0);
   const minCruiseMs = speedChecking ? 2.6 : 6.2;
   s.speedMs = clamp(s.speedMs + targetSpeedDelta, minCruiseMs, maxSpeedMs);
   s.speedKmh = s.speedMs * 3.6;
@@ -873,14 +883,14 @@ export function stepSnowPhysics(
     s.headingRad = Math.min(s.headingRad, -0.22);
   }
 
-  // ── 4F. BIG-AIR KICKERS, OLLIES & LANDINGS ──────────────────────────────
+  // ── 4F. REALISTIC SHORTER JUMPS, OLLIES & ANGLED-LANDING FALLS ──────────
   const newTerrain = sampleMountain(s.x, s.z, config, ctx.world.kickers);
   const wantOllie = jumpTriggered && s.airHeightM <= 0.08 && s.airCooldown <= 0;
 
   if (s.airHeightM <= 0.05) {
-    if (newTerrain.kickerSlopeBoost > 0.5 && s.speedMs > 10 && s.airCooldown <= 0) {
-      // Big juicy air off sculpted Park Jumps!
-      s.airVy = (6.8 + Math.min(6.4, s.speedMs * 0.28) + (wantOllie ? 2.6 : 0)) * handling.pumpPopMult;
+    if (newTerrain.kickerSlopeBoost > 0.5 && s.speedMs > 9.5 && s.airCooldown <= 0) {
+      // Crisp, shorter alpine park jump (~0.75-1.0s airtime, ~1.4-2.1m peak!)
+      s.airVy = (4.5 + Math.min(3.3, s.speedMs * 0.14) + (wantOllie ? 1.3 : 0)) * handling.pumpPopMult;
       s.airHeightM = 0.1;
       s.airPeakHeightM = 0.1;
       s.airSpinRad = 0;
@@ -889,9 +899,10 @@ export function stepSnowPhysics(
       s.grabNameEarned = "";
       s.activeGrab = "none";
       s.wasAirborne = true;
-      setBanner(s, "🏔️ BIG AIR! ←/→ SPIN · HOLD SPACE / G TO GRAB!", "boost", 1.3);
+      setBanner(s, "🏔️ AIR! ←/→ SPIN · SPACE/G GRAB · LAND STRAIGHT!", "boost", 1.15);
     } else if (wantOllie) {
-      s.airVy = (5.4 + s.crouchCharge * 2.5) * handling.pumpPopMult;
+      // Short snappy ollie hop (~0.42-0.52s)
+      s.airVy = (3.7 + s.crouchCharge * 1.1) * handling.pumpPopMult;
       s.airHeightM = 0.1;
       s.airPeakHeightM = 0.1;
       s.airSpinRad = 0;
@@ -904,31 +915,65 @@ export function stepSnowPhysics(
   }
 
   if (s.airHeightM > 0 || s.airVy > 0) {
-    s.airVy -= GRAVITY * 1.38 * dt;
+    s.airVy -= GRAVITY * AIR_GRAVITY_MULT * dt;
     s.airHeightM += s.airVy * dt;
     if (s.airHeightM > s.airPeakHeightM) s.airPeakHeightM = s.airHeightM;
     if (s.airHeightM <= 0) {
       s.airHeightM = 0;
       s.airVy = 0;
       s.airCooldown = 0.42;
-      if (s.wasAirborne && (s.airPeakHeightM > 0.72 || s.grabHoldSec > 0.12)) {
-        const spins180 = Math.round(s.airSpinTotalRad / Math.PI);
-        const hasGrab = s.grabHoldSec >= 0.14;
-        const grabPts = hasGrab ? Math.round(340 + s.grabHoldSec * 280) : 0;
-        const spinPts = spins180 * 280;
-        const airPts = 260 + Math.round(s.airPeakHeightM * 125) + spinPts + grabPts;
 
-        s.airsLanded += 1;
-        if (hasGrab) s.grabsLanded += 1;
-        awardPoints(s, airPts, true);
-        spawnBurst(ctx, s.x, newTerrain.height + 0.15, s.z, hasGrab ? "#38bdf8" : "#f0f9ff", 1.05);
+      if (s.wasAirborne && s.airPeakHeightM > 0.32) {
+        // Check landing alignment! Both straight (0°/360°/720°) and switch (180°/540°) are clean;
+        // landing sideways / crooked catches an edge and makes you fall!
+        const modPi = ((s.airSpinRad % Math.PI) + Math.PI) % Math.PI;
+        const yawMisalignRad = Math.min(modPi, Math.PI - modPi); // 0 = clean, PI/2 = 90° sideways
+        const maxSafeRad =
+          difficulty === "pro" ? 0.5 : difficulty === "mid" ? 0.62 : 0.78;
+        const badPitchLanding = Math.abs(s.airPitchTweak) > 0.34;
+        const landedSideways = yawMisalignRad > maxSafeRad;
 
-        const spinStr = spins180 >= 1 ? `${spins180 * 180}° ` : "";
-        const grabStr = hasGrab && s.grabNameEarned ? `${s.grabNameEarned} ` : "ALPINE AIR ";
-        setBanner(s, `🏔️ STOMPED ${spinStr}${grabStr}! +${airPts}`, "boost", 1.75);
+        if (landedSideways || (badPitchLanding && difficulty !== "easy")) {
+          const degOff = Math.round((yawMisalignRad * 180) / Math.PI);
+          // Even in Easy mode or with Frost Immunity, landing crooked catches your edge & falls!
+          s.phase = "wipeout";
+          s.wipeoutCause = "landing";
+          s.wipeoutDuration = 1.35;
+          s.wipeoutTimer = s.wipeoutDuration;
+          s.crashes += 1;
+          s.flowStreak = 0;
+          s.gateCombo = 0;
+          s.crouchCharge = 0;
+          s.boostTimer = 0;
+          spawnBurst(ctx, s.x, newTerrain.height + 0.45, s.z, "#ffffff", 1.35);
+          setBanner(
+            s,
+            landedSideways
+              ? `💥 CAUGHT AN EDGE (${degOff}° OFF)! LAND STRAIGHT OR 180°/360°!`
+              : "💥 NOSE-DIVED THE LANDING! LEVEL OUT BEFORE TOUCHDOWN!",
+            "warn",
+            1.9,
+          );
+        } else if (s.airPeakHeightM > 0.55 || s.grabHoldSec > 0.1) {
+          const spins180 = Math.round(s.airSpinTotalRad / Math.PI);
+          const hasGrab = s.grabHoldSec >= 0.12;
+          const grabPts = hasGrab ? Math.round(280 + s.grabHoldSec * 220) : 0;
+          const spinPts = spins180 * 240;
+          const airPts = 180 + Math.round(s.airPeakHeightM * 95) + spinPts + grabPts;
+
+          s.airsLanded += 1;
+          if (hasGrab) s.grabsLanded += 1;
+          awardPoints(s, airPts, true);
+          spawnBurst(ctx, s.x, newTerrain.height + 0.15, s.z, hasGrab ? "#38bdf8" : "#f0f9ff", 0.95);
+
+          const spinStr = spins180 >= 1 ? `${spins180 * 180}° ` : "";
+          const grabStr = hasGrab && s.grabNameEarned ? `${s.grabNameEarned} ` : "ALPINE AIR ";
+          setBanner(s, `🏔️ STOMPED ${spinStr}${grabStr}! +${airPts}`, "boost", 1.65);
+        }
       }
       s.airSpinRad = 0;
       s.airSpinTotalRad = 0;
+      s.airPitchTweak = 0;
       s.airPeakHeightM = 0;
       s.grabHoldSec = 0;
       s.grabNameEarned = "";
@@ -1001,23 +1046,30 @@ function triggerSkiPolePlantBoost(
   s.polePlantPos = [s.x + sideX, s.y, s.z + sideZ];
   spawnBurst(ctx, s.x + sideX, s.y + 0.15, s.z + sideZ, "#7dd3fc", 0.9);
 
-  s.flowStreak = Math.min(8, s.flowStreak + 1);
+  s.flowStreak = Math.min(MAX_FLOW_STREAK, s.flowStreak + 1);
   if (s.flowStreak > s.bestStreak) s.bestStreak = s.flowStreak;
   s.flowDecayTimer = 4.6;
   s.perfectBoosts += 1;
 
-  s.boostTimer = 0.72;
-  s.boostStrength = (1.0 + Math.min(0.65, (s.flowStreak - 1) * 0.12)) * handling.pumpPopMult;
-  s.speedMs = Math.min(36, s.speedMs + (3.4 + s.flowStreak * 0.25) * handling.pumpPopMult);
+  // Identical speed boost profile to Snowboard Crouch Pump!
+  const streakIdx = s.flowStreak - 1;
+  s.boostTimer = UNIFIED_BOOST_DURATION;
+  s.boostStrength =
+    (UNIFIED_BOOST_BASE_STRENGTH + streakIdx * UNIFIED_BOOST_STREAK_STRENGTH) * handling.pumpPopMult;
+  s.speedMs = Math.min(
+    36,
+    s.speedMs + (UNIFIED_BOOST_BASE_KICK + streakIdx * UNIFIED_BOOST_STREAK_KICK) * handling.pumpPopMult,
+  );
 
-  const pts = 320 * s.flowStreak;
+  // Modest, balanced rhythm points (60..120 pts — speed & flow is the main reward!)
+  const pts = 60 + streakIdx * 15;
   awardPoints(s, pts, true);
   setBanner(
     s,
     `⚡ PERFECT POLE PLANT ×${s.flowStreak}! +${pts}`,
     "boost",
-    1.35,
-    "Chain pole plants through GS racing gates for massive speed & snowballs!",
+    1.25,
+    "Chain pole plants for speed — score big on Gates, Rails, Jumps & Jerrys!",
   );
 }
 
@@ -1029,37 +1081,49 @@ function triggerBoardCrouchPumpBoost(
 ) {
   const charge = s.crouchCharge;
   const isRoller = rollerCompression > 0.52;
-  const isStrong = charge >= 0.52;
+  const isFullPump = charge >= 0.45 || isRoller;
 
   s.pumpPulse = 1.0;
   s.crouchCharge = 0;
 
-  if (isStrong || isRoller) {
-    s.flowStreak = Math.min(8, s.flowStreak + 1);
+  if (isFullPump) {
+    s.flowStreak = Math.min(MAX_FLOW_STREAK, s.flowStreak + 1);
     if (s.flowStreak > s.bestStreak) s.bestStreak = s.flowStreak;
     s.flowDecayTimer = 4.6;
     s.perfectBoosts += 1;
   }
 
-  const mult = Math.max(1, s.flowStreak);
-  s.boostTimer = 0.52 + charge * 0.34;
-  s.boostStrength = (0.65 + charge * 0.85 + (isRoller ? 0.25 : 0)) * handling.pumpPopMult;
-  s.speedMs = Math.min(35, s.speedMs + (2.2 + charge * 2.8 + (isRoller ? 0.9 : 0)) * handling.pumpPopMult);
+  // Exact same speed boost & duration as Ski Pole Plant on a full pump (scales smoothly on light taps)!
+  const powerFrac = isFullPump ? 1.0 : clamp(charge / 0.45, 0.45, 0.95);
+  const streakIdx = Math.max(0, s.flowStreak - 1);
+  s.boostTimer = UNIFIED_BOOST_DURATION * (0.72 + powerFrac * 0.28);
+  s.boostStrength =
+    (UNIFIED_BOOST_BASE_STRENGTH + streakIdx * UNIFIED_BOOST_STREAK_STRENGTH) *
+    powerFrac *
+    handling.pumpPopMult;
+  s.speedMs = Math.min(
+    36,
+    s.speedMs +
+      (UNIFIED_BOOST_BASE_KICK + streakIdx * UNIFIED_BOOST_STREAK_KICK) *
+        powerFrac *
+        handling.pumpPopMult,
+  );
 
-  spawnBurst(ctx, s.x, s.y + 0.1, s.z, "#bae6fd", 0.7 + charge * 0.5);
+  spawnBurst(ctx, s.x, s.y + 0.1, s.z, "#bae6fd", 0.7 + powerFrac * 0.4);
 
-  const basePts = Math.round((180 + charge * 200 + (isRoller ? 120 : 0)) * mult);
-  awardPoints(s, basePts, true);
+  // Exact same balanced rhythm points as Ski Pole Plant (60..120 pts max!)
+  const pts = Math.round((60 + streakIdx * 15) * powerFrac);
+  awardPoints(s, pts, true);
   setBanner(
     s,
     isRoller
-      ? `🔥 ROLLER CROUCH PUMP ×${mult}! +${basePts}`
-      : isStrong
-        ? `⚡ CAMBER PUMP BOOST ×${mult}! +${basePts}`
-        : `🏂 MINI PUMP! +${basePts}`,
+      ? `🔥 ROLLER CROUCH PUMP ×${Math.max(1, s.flowStreak)}! +${pts}`
+      : isFullPump
+        ? `⚡ CAMBER PUMP BOOST ×${Math.max(1, s.flowStreak)}! +${pts}`
+        : `🏂 MINI PUMP! +${pts}`,
     "boost",
-    1.3,
-    "Hold SPACE through carves & dips, release to spring out — hold SPACE in air to GRAB!",
+    1.25,
+    "Hold & release SPACE for full Pole-Plant-equivalent speed boost!",
   );
 }
 
