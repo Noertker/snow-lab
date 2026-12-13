@@ -94,7 +94,7 @@ export function MountainTerrain({
 
         // Exposed Near-Vertical Granite Cliff Band Faces + Bright Snowy Cornice Lips!
         if (sample.isCliffRock) {
-          const cliffBlend = Math.min(1, (sample.slopeDeg - 42) / 16);
+          const cliffBlend = Math.min(1, (sample.slopeDeg - 47) / 16);
           const cragVar = 0.5 + 0.5 * Math.sin(x * 0.65 + z * 0.45);
           tmp.lerp(cragVar > 0.5 ? cliffRockCol : cliffGraniteCol, cliffBlend * 0.92);
         } else if (sample.cliffLipZone > 0.25) {

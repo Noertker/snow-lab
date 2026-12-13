@@ -216,6 +216,7 @@ function SimulationRig({
         difficulty,
         simCtxRef.current,
         rideStyle,
+        cameraMode === "big_line",
       );
     }
 
@@ -242,22 +243,25 @@ function SimulationRig({
         s.z - Math.cos(lookYaw) * 24,
       );
     } else if (cameraMode === "big_line") {
-      // ── BIG LINE HEROIC 3/4 ALPINE FACE CAMERA (Inspired by Big-Mountain Ski Photography!) ──
-      // Fixed rock-steady 3/4 diagonal angle showing the steep face, chairlift ridgeline silhouette,
-      // exposed rock ribs, carved tracks & huge open line-finding view — ZERO heading swing or motion sickness!
-      const baseAzimuth = -0.62 + yaw;
-      const dist = 27.5;
+      // ── BIG LINE CAMERA: DOWNHILL LOOKING UP AT THE SKIER ON THE STEEP ALPINE WALL! ──
+      // Matches iconic Freeride World Tour / Gnarshmallow / big-mountain ski photography:
+      // The camera sits downhill & out in the valley looking UP at the towering steep face,
+      // with the chairlift ridge sloping from upper-left to lower-right and the skier carving
+      // down the steep wall, cliff bands & couloirs right toward you! (100% steady, zero motion sickness!)
+      const baseAzimuth = -0.58 + yaw; // downhill (-Z) & valley side (-X) looking UP the steep face!
+      const dist = 36.0;
       const camX = s.x + Math.sin(baseAzimuth) * dist;
-      const camZ = s.z + Math.cos(baseAzimuth) * dist;
+      const camZ = s.z - Math.cos(baseAzimuth) * dist; // NEGATIVE Z = DOWNHILL of the skier!
       const camGroundY = sampleMountainHeight(camX, camZ, smoothMountain, emptyKickers, cliffBands);
-      const camY = Math.max(camGroundY + 4.2, smoothSlopeY + 9.4 + pitch * 9);
+      // Sit comfortably above the lower snow apron while STILL well below the skier up on the steep face!
+      const camY = Math.max(camGroundY + 7.5, smoothSlopeY - 9.5 + pitch * 10);
 
       desiredPos.set(camX, camY, camZ);
-      // Aim cleanly below/ahead of the skier so the rider stays centered in the open upper-middle face above the HUD!
+      // Frame the skier in the upper-middle of the towering steep face, with cliffs & chutes visible below!
       desiredLook.set(
-        s.x + 8.5,
-        smoothSlopeY - 10.2,
-        s.z - 26.0,
+        s.x + 2.5,
+        smoothSlopeY - 2.2,
+        s.z - 4.5,
       );
     } else {
       // Rock-Steady Straight-Downhill Scenic / Wide Alpine Camera (ZERO heading swing or FOV warping!)

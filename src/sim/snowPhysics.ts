@@ -117,39 +117,39 @@ interface RideStyleParams {
 
 const RIDE_STYLE_PARAMS: Record<RideStyle, RideStyleParams> = {
   all_mountain: {
-    slopeGravityMult: 0.92,
-    maxCruiseMs: 16.4, // ~59 km/h realistic controlled all-mountain top cruise
-    boostMaxBonusMs: 2.6, // ~68 km/h on boost
+    slopeGravityMult: 0.64,
+    maxCruiseMs: 16.4, // ~59 km/h realistic controlled big-mountain top cruise even on 36° steep face!
+    boostMaxBonusMs: 2.6,
     minCruiseMs: 4.4,
     minBrakeMs: 1.8,
-    maxHeadingRad: 1.38, // ±79° wide C-turns across the hill!
+    maxHeadingRad: 1.38,
     turnRateMult: 1.24,
     edgeRespMult: 1.18,
-    crossSlopeScrub: 0.42,
-    carveDragMult: 0.24,
-    brakeDragMult: 3.1,
+    crossSlopeScrub: 0.48,
+    carveDragMult: 0.28,
+    brakeDragMult: 3.3,
     boostKickScale: 0.62,
     boostAccelScale: 0.56,
     boostTurnSnap: 1.42,
-    overSpeedThresholdMs: 14.2, // ~51 km/h straight-line chatter threshold
+    overSpeedThresholdMs: 14.2,
     chatterEnabled: true,
   },
   chutes: {
-    slopeGravityMult: 0.78,
-    maxCruiseMs: 12.8, // ~46 km/h deliberate technical chute speed!
-    boostMaxBonusMs: 2.0, // ~53 km/h on boost
+    slopeGravityMult: 0.54,
+    maxCruiseMs: 12.8, // ~46 km/h deliberate technical steep chute pace!
+    boostMaxBonusMs: 2.0,
     minCruiseMs: 3.4,
     minBrakeMs: 1.3,
-    maxHeadingRad: 1.48, // ±85° true side-traverse across steep couloirs!
+    maxHeadingRad: 1.48,
     turnRateMult: 1.36,
     edgeRespMult: 1.28,
-    crossSlopeScrub: 0.58,
-    carveDragMult: 0.34,
-    brakeDragMult: 3.7,
+    crossSlopeScrub: 0.62,
+    carveDragMult: 0.36,
+    brakeDragMult: 3.9,
     boostKickScale: 0.46,
     boostAccelScale: 0.44,
     boostTurnSnap: 1.56,
-    overSpeedThresholdMs: 11.4, // ~41 km/h straight-line chatter threshold
+    overSpeedThresholdMs: 11.4,
     chatterEnabled: true,
   },
   arcade: {
@@ -563,6 +563,7 @@ export function stepSnowPhysics(
   difficulty: Difficulty,
   ctx: SnowSimContext,
   rideStyle: RideStyle = "all_mountain",
+  invertSteerForUpwardCam = false,
 ): SnowSimState {
   s.discipline = gear.discipline;
   s.rideStyle = rideStyle;
@@ -726,7 +727,9 @@ export function stepSnowPhysics(
   const terrain = sampleMountain(s.x, s.z, config, ctx.world.kickers, ctx.world.cliffBands);
   const prevRiderWorldY = s.y + s.airHeightM;
   const isSki = gear.discipline === "ski";
-  const steerInput = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  const rawSteer = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  // When Big Line camera looks UP at the skier coming down the mountain, align ←/→ with screen left/right!
+  const steerInput = invertSteerForUpwardCam ? -rawSteer : rawSteer;
   const tucking = input.up;
   const speedChecking = input.down && s.airHeightM <= 0.12 && !s.onRail;
 
@@ -1177,19 +1180,20 @@ export function stepSnowPhysics(
   const wantOllie = jumpTriggered && s.airHeightM <= 0.08 && s.airCooldown <= 0;
 
   if (s.airHeightM <= 0.05) {
-    // Detect skiing off a sheer Big-Mountain Cliff Band cornice lip!
+    // Detect skiing straight off a real sheer Big-Mountain Cliff Band cornice lip (ignore gentle snow rolls!)
     const suddenDropM = prevRiderWorldY - newTerrain.height;
     const launchedOffCliff =
       ctx.world.cliffBands.length > 0 &&
-      (suddenDropM > 0.52 || (newTerrain.isCliffRock && s.speedMs > 5.5)) &&
+      (suddenDropM > 0.72 || (newTerrain.isCliffRock && suddenDropM > 0.38 && s.speedMs > 5.0)) &&
       s.airCooldown <= 0;
 
     if (launchedOffCliff) {
-      // Detach smoothly in world-space Y so you sail cleanly OUT over the vertical granite cliff!
+      // Natural big-mountain cliff drop: carry forward momentum straight OUT over the cliff edge
+      // with ZERO artificial upward hop (unless player explicitly taps A to pop off the lip)!
       s.airLaunchY = prevRiderWorldY;
       s.inCliffDrop = true;
-      s.airVy = (wantOllie ? 3.2 : 1.1) + Math.min(2.2, s.speedMs * 0.12);
-      s.airHeightM = Math.max(0.25, prevRiderWorldY - newTerrain.height);
+      s.airVy = wantOllie ? 2.4 : -Math.min(1.6, s.speedMs * 0.08);
+      s.airHeightM = Math.max(0.35, prevRiderWorldY - newTerrain.height);
       s.airPeakHeightM = s.airHeightM;
       s.airSpinRad = 0;
       s.airSpinTotalRad = 0;
@@ -1198,7 +1202,7 @@ export function stepSnowPhysics(
       s.grabNameEarned = "";
       s.activeGrab = "none";
       s.wasAirborne = true;
-      setBanner(s, "🦅 BIG CLIFF DROP! ←/→ SPIN · ↑/↓ FLIP · SPACE GRAB!", "boost", 1.35);
+      setBanner(s, "🦅 CLEARING CLIFF! ←/→ SPIN · ↑/↓ FLIP · SPACE GRAB!", "boost", 1.35);
     } else if (newTerrain.kickerSlopeBoost > 0.5 && s.speedMs > 9.5 && s.airCooldown <= 0) {
       // Crisp, shorter alpine park jump (~0.75-1.0s airtime)
       s.airLaunchY = newTerrain.height;
@@ -1245,7 +1249,7 @@ export function stepSnowPhysics(
     if (s.airHeightM <= 0) {
       s.airHeightM = 0;
       s.airVy = 0;
-      s.airCooldown = 0.42;
+      s.airCooldown = s.inCliffDrop ? 0.68 : 0.42;
 
       const verticalCliffDropM = Math.max(0, s.airLaunchY - newTerrain.height);
       const isRealCliffDrop = s.inCliffDrop && verticalCliffDropM >= 3.2;

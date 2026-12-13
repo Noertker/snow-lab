@@ -906,18 +906,6 @@ export function HudOverlay({
               <strong>{Math.round(hudState.runScore).toLocaleString()}</strong>
             </div>
           </div>
-
-          <div className="controls-legend">
-            <span><kbd>←</kbd><kbd>→</kbd> Carve / Spin</span>
-            <span><kbd>↑</kbd> Tuck</span>
-            <span><kbd>↓</kbd> Speed Check</span>
-            <span>
-              <kbd>SPACE</kbd> {isSki ? "Pole Plant Boost" : "Crouch Pump"} (Air = Grab)
-            </span>
-            <span><kbd>A</kbd> Jump / Rail Pop</span>
-            <span><kbd>F</kbd> Snowball</span>
-            <span><kbd>C</kbd> Cam</span>
-          </div>
         </div>
 
         <TrailRadar simStateRef={simStateRef} simCtxRef={simCtxRef} />

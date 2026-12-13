@@ -253,7 +253,10 @@ export function sampleMountainHeight(
   kickers: KickerRamp[] = DEFAULT_KICKERS,
   cliffBands: CliffBand[] = EMPTY_CLIFFS,
 ): number {
-  const slopeTan = Math.tan((config.slopeDeg * Math.PI) / 180);
+  const isBigMtn = cliffBands.length > 0;
+  // On Big Mountain / Steep Chutes, boost pitch dramatically so you ski a true 32°–38° steep alpine face!
+  const effectiveSlopeDeg = isBigMtn ? Math.max(31, config.slopeDeg + 5.5) : config.slopeDeg;
+  const slopeTan = Math.tan((effectiveSlopeDeg * Math.PI) / 180);
 
   const clampedZ = Math.max(-1180, Math.min(55, z));
   let baseDrop: number;
@@ -278,25 +281,27 @@ export function sampleMountainHeight(
   const centerX = getTrailCenterX(clampedZ);
   const relX = x - centerX;
   const absRelX = Math.abs(relX);
-  const softBowl = Math.pow(Math.max(0, absRelX - 18) / 36, 2.0) * 5.8 * runMask;
+  const softBowl = isBigMtn ? 0 : Math.pow(Math.max(0, absRelX - 18) / 36, 2.0) * 5.8 * runMask;
 
-  // Dramatic alpine chairlift ridgeline rising along the +X (right) side so lift towers,
-  // snow fencing & exposed rock faces tower silhouetted above the bowl!
-  const liftRidgeSlope =
-    smoothstep(10, 44, x) * 18.5 * smoothstep(-1115, -1045, clampedZ) * smoothstep(26, -10, clampedZ);
-  const farLeftWall =
-    Math.pow(Math.max(0, -x - (TRAIL_HALF_WIDTH + 8)) / 30, 1.55) * 9.5;
+  // On Big Mountain / Steep Chutes, the ENTIRE skiable mountain tilts continuously as ONE dramatic
+  // steep alpine face sweeping down from the high +X chairlift ridge all the way across to the -X valley!
+  const ridgeBlend = smoothstep(-1115, -1045, clampedZ) * smoothstep(26, -10, clampedZ);
+  const bigFaceCrossSlope = isBigMtn
+    ? ((x + 36) * 0.44 + smoothstep(16, 48, x) * 14.0) * ridgeBlend
+    : smoothstep(10, 44, x) * 18.5 * ridgeBlend;
+  const farLeftWall = isBigMtn
+    ? 0
+    : Math.pow(Math.max(0, -x - (TRAIL_HALF_WIDTH + 8)) / 30, 1.55) * 9.5;
   const farRightWall =
-    Math.pow(Math.max(0, x - (TRAIL_HALF_WIDTH + 6)) / 28, 1.45) * 14.0;
-  const mountainWalls = liftRidgeSlope + farLeftWall + farRightWall;
+    Math.pow(Math.max(0, x - (TRAIL_HALF_WIDTH + 6)) / 28, 1.45) * (isBigMtn ? 22.0 : 14.0);
+  const mountainWalls = bigFaceCrossSlope + farLeftWall + farRightWall;
 
   // Big-mountain diagonal snow spines & deep alpine wall faces when cliffBands are active!
-  const bigWallSpines =
-    cliffBands.length > 0
-      ? (Math.sin(x * 0.065 + clampedZ * 0.024) * 3.1 +
-          Math.cos(x * 0.11 - clampedZ * 0.036) * 1.4) *
-        runMask
-      : 0;
+  const bigWallSpines = isBigMtn
+    ? (Math.sin(x * 0.065 + clampedZ * 0.024) * 3.4 +
+        Math.cos(x * 0.11 - clampedZ * 0.036) * 1.5) *
+      runMask
+    : 0;
 
   const undulation =
     (Math.sin(x * 0.075 + clampedZ * 0.031) * 0.85 +
@@ -377,7 +382,7 @@ export function sampleMountain(
     kickerSlopeBoost: kicker.lip,
     mogulPhase: mogul.phase,
     mogulMask: mogul.mask,
-    isCliffRock: cliffBands.length > 0 && slopeDeg > 43 && !cliff.inCouloir,
+    isCliffRock: cliffBands.length > 0 && slopeDeg > 48 && !cliff.inCouloir,
     cliffLipZone: cliff.lipZone,
     inCouloirChute: cliff.inCouloir,
   };
@@ -647,10 +652,11 @@ export function generateMountainWorld(
     return false;
   };
 
-  // Dense outer timberline forest
+  // Dense outer timberline forest (keep -X valley side open on Big Mountain so foreground trees never block the Big Line camera!)
   for (let z = -10; z >= -1135; z -= 8.5) {
     for (const side of [-1, 1] as const) {
       for (let r = 0; r < 3; r++) {
+        if (isBigMountain && side === -1 && r < 2) continue;
         const edgeX = side * (TRAIL_HALF_WIDTH - 2 + r * 9.5 + rng() * 6.5);
         const tz = z + (rng() - 0.5) * 6.5;
         if (Math.abs(edgeX - LIFT_X) < 6.5) continue;

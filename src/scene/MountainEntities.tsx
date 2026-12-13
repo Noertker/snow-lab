@@ -1,8 +1,8 @@
 import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Group, InstancedMesh, Matrix4, Quaternion, Vector3 } from "three/webgpu";
-import type { MountainConfig, ParkRail } from "../sim/types";
-import { sampleMountainHeight, sampleRailSurfaceY } from "../sim/mountainField";
+import type { CliffBand, MountainConfig, ParkRail } from "../sim/types";
+import { LIFT_X, sampleMountainHeight, sampleRailSurfaceY } from "../sim/mountainField";
 import type { SnowSimContext } from "../sim/snowPhysics";
 
 interface MountainEntitiesProps {
@@ -92,6 +92,128 @@ function ParkRailMesh({
                 args={[0.07, 0.08, Math.max(0.4, seg.midY - seg.groundY), 6]}
               />
               <meshStandardMaterial color="#334155" metalness={0.65} roughness={0.45} />
+            </mesh>
+          )}
+        </group>
+      ))}
+    </group>
+  );
+}
+
+/**
+ * Multi-layered, craggy 3D Alpine Granite Cliff Band with exposed rock strata,
+ * overhanging snow cornice pillows, talus boulders & a clean open Couloir Chute gap!
+ */
+function DetailedCliffBandMesh({
+  cb,
+  config,
+  simCtxRef,
+}: {
+  cb: CliffBand;
+  config: MountainConfig;
+  simCtxRef: React.MutableRefObject<SnowSimContext>;
+}) {
+  const crags = useMemo(() => {
+    const kickers = simCtxRef.current.world.kickers;
+    const cliffBands = simCtxRef.current.world.cliffBands;
+    const pieces: {
+      x: number;
+      y: number;
+      z: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      rx: number;
+      ry: number;
+      rz: number;
+      color: string;
+      hasSnowLip: boolean;
+      isDropCornice: boolean;
+    }[] = [];
+
+    const palette = ["#4a4643", "#585f6a", "#3f434a", "#625850"];
+    // Build a continuous rugged cliff wall of overlapping rock buttresses across the mountain face!
+    let idx = 0;
+    for (let x = -44; x <= LIFT_X - 4; x += 3.6) {
+      idx++;
+      // Keep the narrow Straightline Couloir Chute cleanly carved open for skiing!
+      if (Math.abs(x - cb.chuteX) < cb.chuteWidth * 0.52) continue;
+
+      const isDropZone = Math.abs(x - cb.dropZoneX) < cb.dropZoneWidth * 0.46;
+      const wiggle = Math.sin(x * 0.11 + cb.id * 2.1) * 2.2;
+      const lipZ = cb.z + wiggle;
+      // Place cliff face slabs tucked right into the vertical drop face (slightly below lipZ!)
+      const faceZ = lipZ - 1.35;
+      const topY = sampleMountainHeight(x, lipZ + 0.6, config, kickers, cliffBands);
+      const botY = sampleMountainHeight(x, lipZ - 3.6, config, kickers, cliffBands);
+      const dropH = Math.max(3.2, topY - botY);
+      const hHash = Math.abs(Math.sin(x * 1.73 + cb.id * 5.3));
+
+      // Main exposed vertical granite rock slab (slightly lower on the Drop Zone so the snowy cornice hangs cleanly over it!)
+      pieces.push({
+        x,
+        y: botY + dropH * (isDropZone ? 0.42 : 0.5),
+        z: faceZ - (isDropZone ? 0.35 : 0),
+        sx: 2.3 + hHash * 1.1,
+        sy: dropH * (isDropZone ? 0.56 : 0.68),
+        sz: 1.55 + hHash * 0.8,
+        rx: 0.12 * (hHash - 0.5),
+        ry: hHash * 2.2,
+        rz: 0.14 * (0.5 - hHash),
+        color: palette[(idx + cb.id) % palette.length],
+        hasSnowLip: !isDropZone || idx % 2 === 0,
+        isDropCornice: isDropZone,
+      });
+
+      // Lower jagged scree/talus rock outcrop peeking out of the steep face below the main ledge
+      if (idx % 2 === 0 && !isDropZone) {
+        const subZ = faceZ - 2.3 - hHash * 1.5;
+        const subY = sampleMountainHeight(x + 0.8, subZ, config, kickers, cliffBands);
+        pieces.push({
+          x: x + (hHash - 0.5) * 1.6,
+          y: subY + 0.65,
+          z: subZ,
+          sx: 1.15 + hHash * 0.9,
+          sy: 0.85 + hHash * 0.7,
+          sz: 1.1 + hHash * 0.8,
+          rx: 0.2,
+          ry: hHash * 3.1,
+          rz: -0.15,
+          color: palette[(idx + 2) % palette.length],
+          hasSnowLip: false,
+          isDropCornice: false,
+        });
+      }
+    }
+    return pieces;
+  }, [cb, config, simCtxRef]);
+
+  return (
+    <group>
+      {crags.map((p, idx) => (
+        <group key={idx} position={[p.x, p.y, p.z]}>
+          {/* Craggy Granite Rock Buttress */}
+          <mesh rotation={[p.rx, p.ry, p.rz]} scale={[p.sx, p.sy, p.sz]}>
+            <dodecahedronGeometry args={[1, 0]} />
+            <meshStandardMaterial color={p.color} roughness={0.94} metalness={0.04} />
+          </mesh>
+          {/* Secondary Stepped Rock Fracture Shelf */}
+          <mesh
+            position={[p.sx * 0.25, -p.sy * 0.22, -p.sz * 0.28]}
+            rotation={[p.rx + 0.25, p.ry + 1.1, p.rz]}
+            scale={[p.sx * 0.72, p.sy * 0.55, p.sz * 0.68]}
+          >
+            <dodecahedronGeometry args={[1, 0]} />
+            <meshStandardMaterial color="#3c424b" roughness={0.96} />
+          </mesh>
+          {/* Snowy Cornice Pillow / Drop Lip Overhang */}
+          {p.hasSnowLip && (
+            <mesh
+              position={[0, p.sy * 0.68, p.isDropCornice ? 0.3 : 0.1]}
+              scale={[p.sx * 1.05, p.isDropCornice ? 0.52 : 0.36, p.sz * 0.92]}
+            >
+              <dodecahedronGeometry args={[1, 0]} />
+              <meshStandardMaterial color="#f8fbff" roughness={0.76} />
             </mesh>
           )}
         </group>
@@ -320,24 +442,42 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
         <ParkRailMesh key={rail.id} rail={rail} config={config} simCtxRef={simCtxRef} />
       ))}
 
-      {/* ── 2B. SCULPTED 3D GRANITE ROCK OUTCROPS & CHUTES! ── */}
+      {/* ── 2B. LAYERED 3D GRANITE CLIFF BANDS (BIG MOUNTAIN & STEEP CHUTES!) ── */}
+      {world.cliffBands.map((cb) => (
+        <DetailedCliffBandMesh key={cb.id} cb={cb} config={config} simCtxRef={simCtxRef} />
+      ))}
+
+      {/* ── 2C. SCULPTED MULTI-SHARD GRANITE ROCK OUTCROPS & COULOIR WALLS! ── */}
       {world.rocks.map((rk) => (
         <group key={rk.id} position={[rk.x, rk.y, rk.z]} rotation={[0, rk.rotY, 0]}>
-          {/* Angular Granite Boulder Core */}
-          <mesh position={[0, rk.ry * 0.42, 0]} scale={[rk.rx, rk.ry * 0.72, rk.rz]}>
+          {/* Primary Angular Granite Spire */}
+          <mesh position={[0, rk.ry * 0.42, 0]} scale={[rk.rx, rk.ry * 0.76, rk.rz]}>
             <dodecahedronGeometry args={[1, 0]} />
-            <meshStandardMaterial color="#5b6776" roughness={0.92} metalness={0.05} />
+            <meshStandardMaterial color="#525b68" roughness={0.93} metalness={0.05} />
           </mesh>
-          {/* Darker Granite Base Skirt */}
-          <mesh position={[rk.rx * 0.16, rk.ry * 0.24, -rk.rz * 0.12]} scale={[rk.rx * 0.82, rk.ry * 0.48, rk.rz * 0.85]}>
+          {/* Secondary Warm-Ochre Fractured Granite Rib */}
+          <mesh
+            position={[rk.rx * 0.42, rk.ry * 0.28, -rk.rz * 0.28]}
+            rotation={[0.22, 0.9, -0.18]}
+            scale={[rk.rx * 0.76, rk.ry * 0.58, rk.rz * 0.74]}
+          >
             <dodecahedronGeometry args={[1, 0]} />
-            <meshStandardMaterial color="#44505e" roughness={0.95} />
+            <meshStandardMaterial color="#5a5047" roughness={0.95} />
+          </mesh>
+          {/* Dark Granite Base Talus Skirt */}
+          <mesh
+            position={[-rk.rx * 0.38, rk.ry * 0.18, rk.rz * 0.22]}
+            rotation={[-0.18, 1.7, 0.2]}
+            scale={[rk.rx * 0.68, rk.ry * 0.42, rk.rz * 0.66]}
+          >
+            <dodecahedronGeometry args={[1, 0]} />
+            <meshStandardMaterial color="#3c444f" roughness={0.96} />
           </mesh>
           {/* Snow-Dusted Boulder Crown */}
           {rk.snowCap && (
-            <mesh position={[0, rk.ry * 0.78, 0]} scale={[rk.rx * 0.78, rk.ry * 0.28, rk.rz * 0.78]}>
+            <mesh position={[0, rk.ry * 0.82, 0.08]} scale={[rk.rx * 0.78, rk.ry * 0.26, rk.rz * 0.76]}>
               <dodecahedronGeometry args={[1, 0]} />
-              <meshStandardMaterial color="#f1f7ff" roughness={0.78} />
+              <meshStandardMaterial color="#f4f9ff" roughness={0.78} />
             </mesh>
           )}
         </group>
