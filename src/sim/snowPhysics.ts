@@ -1,0 +1,1507 @@
+import type {
+  ControlInput,
+  Difficulty,
+  Discipline,
+  GearConfig,
+  GrabType,
+  MountainConfig,
+  RunScoreBreakdown,
+  SnowBurstEvent,
+  SnowSimState,
+  SnowballProjectile,
+} from "./types";
+import {
+  BASE_LIFT_Z,
+  LIFT_CORRAL_HALF_WIDTH,
+  LIFT_X,
+  RUN_END_Z,
+  RUN_LENGTH,
+  SUMMIT_LIFT_Z,
+  TRAIL_HALF_WIDTH,
+  type MountainWorld,
+  getTrailCenterX,
+  sampleMountain,
+  sampleMountainHeight,
+  sampleRailSurfaceY,
+} from "./mountainField";
+
+const SNOWBALL_MILESTONE_PTS = 1500;
+const GRAVITY = 9.81;
+
+export interface SnowSimContext {
+  world: MountainWorld;
+  projectiles: SnowballProjectile[];
+  bursts: SnowBurstEvent[];
+  nextProjectileId: number;
+}
+
+export interface GearHandlingProfile {
+  speedMult: number;
+  carveTurnMult: number;
+  powderFloatMult: number;
+  spinAgilityMult: number;
+  railMagnetBonus: number;
+  pumpPopMult: number;
+  brakeGripMult: number;
+}
+
+/**
+ * Computes real physics handling modifiers from the user's custom Board Shape or Ski Shape!
+ */
+export function computeGearHandling(gear: GearConfig): GearHandlingProfile {
+  if (gear.discipline === "snowboard") {
+    const b = gear.boardShape;
+    const lenNorm = (b.lengthCm - 156) / 14; // -1 (short 142) .. +1.14 (long 172)
+    const widthNorm = (b.waistWidthCm - 25.5) / 2.5; // -0.8 .. +1.2
+    const rocker = b.rocker; // 0.15 .. 1.0
+    const isSwallow = b.tailShape === "swallow";
+    const isBlunt = b.tailShape === "blunt";
+    const isPin = b.tailShape === "pin";
+
+    return {
+      speedMult: 1.0 + lenNorm * 0.09 - rocker * 0.05 + (isPin ? 0.04 : 0),
+      carveTurnMult: 1.0 + (1 - rocker) * 0.14 - widthNorm * 0.05 + (isPin ? 0.06 : 0),
+      powderFloatMult:
+        1.0 + widthNorm * 0.24 + rocker * 0.22 + (b.noseWidthScale - 1.0) * 0.35 + (isSwallow ? 0.24 : 0),
+      spinAgilityMult: 1.0 - lenNorm * 0.22 + rocker * 0.16 + (isBlunt ? 0.12 : 0),
+      railMagnetBonus: (isBlunt ? 0.28 : 0.1) + Math.max(0, -lenNorm) * 0.22 + rocker * 0.16,
+      pumpPopMult: 1.0 + (isSwallow ? 0.14 : 0) + (1 - rocker) * 0.12,
+      brakeGripMult: 1.0 + (1 - rocker) * 0.16 + lenNorm * 0.06,
+    };
+  }
+
+  const sk = gear.skiShape;
+  const lenNorm = (sk.lengthCm - 178) / 14;
+  const waistNorm = (sk.waistWidthMm - 94) / 24;
+  const rocker = sk.rocker;
+
+  return {
+    speedMult: 1.0 + lenNorm * 0.09 - waistNorm * 0.05 - rocker * 0.04,
+    carveTurnMult: 1.0 - waistNorm * 0.12 + (1 - rocker) * 0.15,
+    powderFloatMult: 1.0 + waistNorm * 0.32 + rocker * 0.24,
+    spinAgilityMult: 1.0 - lenNorm * 0.2 + rocker * 0.18,
+    railMagnetBonus: Math.max(0, -lenNorm) * 0.2 + rocker * 0.18,
+    pumpPopMult: 1.0 + (1 - rocker) * 0.1,
+    brakeGripMult: 1.0 - waistNorm * 0.08 + (1 - rocker) * 0.15,
+  };
+}
+
+export function createSnowSimContext(world: MountainWorld): SnowSimContext {
+  return {
+    world,
+    projectiles: [],
+    bursts: [],
+    nextProjectileId: 1,
+  };
+}
+
+export function createInitialSnowState(
+  config: MountainConfig,
+  discipline: Discipline,
+  world: MountainWorld,
+  bestScore = 0,
+): SnowSimState {
+  const startX = LIFT_X;
+  const startZ = SUMMIT_LIFT_Z - 4;
+  const startY = sampleMountainHeight(startX, startZ, config, world.kickers);
+
+  return {
+    phase: "lift_unload",
+    discipline,
+    x: startX,
+    y: startY,
+    z: startZ,
+    vx: -1.8,
+    vz: -6.5,
+    headingRad: -0.28,
+    edgeLean: 0,
+    pitchRad: -0.08,
+    rollRad: 0,
+    speedMs: 6.7,
+    speedKmh: 24.1,
+
+    speedCheckBlend: 0,
+    speedCheckDir: 1,
+
+    airHeightM: 0,
+    airVy: 0,
+    airSpinRad: 0,
+    airSpinTotalRad: 0,
+    airPitchTweak: 0,
+    airPeakHeightM: 0,
+    airCooldown: 0,
+    wasAirborne: false,
+    activeGrab: "none",
+    grabHoldSec: 0,
+    grabNameEarned: "",
+
+    onRail: false,
+    activeRailId: -1,
+    railTweakYaw: 0,
+    railGrindSec: 0,
+    railGrindPts: 0,
+
+    liftProgress: 0,
+    liftChairIndex: 0,
+    caughtBaseLift: false,
+
+    polePlantTimer: 0,
+    polePlantSide: 1,
+    polePlantWindowSec: 0,
+    polePlantPreBufferSec: 0,
+    polePlantReady: false,
+    polePlantQuality: "none",
+    polePlantPos: [startX, startY, startZ],
+
+    crouchDepth: 0,
+    crouchCharge: 0,
+    pumpPulse: 0,
+    onRollerBoostZone: false,
+
+    boostTimer: 0,
+    boostStrength: 0,
+    flowStreak: 0,
+    bestStreak: 0,
+    flowDecayTimer: 0,
+    lastTurnSign: 0,
+    carveHoldSec: 0,
+    gateCombo: 0,
+
+    snowballs: 2,
+    maxSnowballs: 6,
+    snowballChargePts: 0,
+    immunityTimer: 0,
+    immunityDuration: 4.0,
+    throwAnimTimer: 0,
+
+    wipeoutTimer: 0,
+    wipeoutDuration: 1.45,
+    wipeoutCause: "none",
+    crashes: 0,
+
+    bearThreat: 0,
+    nearestBearDistM: 999,
+
+    runTimeSec: 0,
+    verticalDropM: 0,
+    progressPct: 0,
+    maxSpeedKmh: 0,
+    runScore: 0,
+    bestScore,
+    perfectBoosts: 0,
+    gatesCleared: 0,
+    railsGrinded: 0,
+    grabsLanded: 0,
+    jerrysBonked: 0,
+    jerrysDodged: 0,
+    treesThreaded: 0,
+    bearsEvaded: 0,
+    airsLanded: 0,
+    sprayIntensity: 0,
+
+    banner: "🚡 UNLOADING SUMMIT CHAIRLIFT — TIPS UP!",
+    bannerTone: "lift",
+    bannerTimer: 2.2,
+    feedbackNote:
+      discipline === "ski"
+        ? "←/→ Carve · ↓ Speed Check · SPACE Pole Plant (Grab in Air) · A Jump · F Snowball"
+        : "←/→ Carve · ↓ Speed Check · SPACE Crouch Pump (Grab in Air) · A Jump · F Snowball",
+
+    lastSpacePressCount: 0,
+    lastSpaceReleaseCount: 0,
+    lastSnowballTriggerCount: 0,
+    lastJumpTriggerCount: 0,
+
+    lastCompletedRunId: 0,
+    lastCompletedRun: null,
+  };
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function expDamp(lambda: number, dt: number): number {
+  return 1 - Math.exp(-lambda * dt);
+}
+
+function setBanner(
+  s: SnowSimState,
+  text: string,
+  tone: SnowSimState["bannerTone"],
+  duration = 1.6,
+  note?: string,
+) {
+  s.banner = text;
+  s.bannerTone = tone;
+  s.bannerTimer = duration;
+  if (note !== undefined) s.feedbackNote = note;
+}
+
+function awardPoints(s: SnowSimState, pts: number, chargeSnowball = true) {
+  const whole = Math.round(pts);
+  s.runScore += whole;
+  if (s.runScore > s.bestScore) s.bestScore = s.runScore;
+  if (chargeSnowball) {
+    s.snowballChargePts += whole;
+    while (s.snowballChargePts >= SNOWBALL_MILESTONE_PTS) {
+      s.snowballChargePts -= SNOWBALL_MILESTONE_PTS;
+      if (s.snowballs < s.maxSnowballs) {
+        s.snowballs += 1;
+        setBanner(s, `❄️ +1 SNOWBALL EARNED! (${s.snowballs} READY)`, "power", 1.7);
+      }
+    }
+  }
+}
+
+function spawnBurst(
+  ctx: SnowSimContext,
+  x: number,
+  y: number,
+  z: number,
+  color: string,
+  intensity = 1.0,
+) {
+  ctx.bursts.push({ x, y, z, color, intensity, age: 0 });
+  if (ctx.bursts.length > 28) ctx.bursts.shift();
+}
+
+const GRAB_LABELS: Record<GrabType, string> = {
+  none: "",
+  indy: "INDY GRAB",
+  method: "METHOD AIR",
+  melon: "MELON GRAB",
+  tail: "TAIL GRAB",
+  mute: "MUTE GRAB",
+  japan: "JAPAN AIR",
+};
+
+function selectGrabType(discipline: Discipline, input: ControlInput): GrabType {
+  if (discipline === "snowboard") {
+    if (input.left || input.right) return "method";
+    if (input.down) return "tail";
+    if (input.up) return "melon";
+    return "indy";
+  }
+  if (input.left || input.right) return "japan";
+  if (input.down) return "tail";
+  if (input.up) return "indy";
+  return "mute";
+}
+
+function launchSnowball(s: SnowSimState, ctx: SnowSimContext) {
+  if (s.snowballs <= 0) {
+    setBanner(s, "❄️ NO SNOWBALLS — GRAB ORBS OR CHAIN BOOSTS!", "neutral", 1.3);
+    return;
+  }
+
+  s.snowballs -= 1;
+  s.throwAnimTimer = 0.34;
+  s.immunityTimer = Math.max(s.immunityTimer, 1.05);
+  s.immunityDuration = Math.max(s.immunityDuration, 1.05);
+
+  const fwdX = Math.sin(s.headingRad);
+  const fwdZ = -Math.cos(s.headingRad);
+  const launchSpeed = Math.max(32, s.speedMs + 28);
+
+  let vx = fwdX * launchSpeed;
+  let vz = fwdZ * launchSpeed;
+  let vy = 2.4;
+
+  let bestDist = 54;
+  let targetX: number | null = null;
+  let targetY: number | null = null;
+  let targetZ: number | null = null;
+
+  for (const j of ctx.world.jerrys) {
+    if (j.bonked) continue;
+    const dx = j.x - s.x;
+    const dz = j.z - s.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1.0 || dist > bestDist) continue;
+    const dot = (dx * fwdX + dz * fwdZ) / dist;
+    if (dot > 0.72) {
+      bestDist = dist;
+      const tFlight = dist / launchSpeed;
+      targetX = j.x + j.vx * tFlight * 0.75;
+      targetY = j.y + 1.1;
+      targetZ = j.z + j.vz * tFlight * 0.75;
+    }
+  }
+  for (const b of ctx.world.bears) {
+    if (b.state === "stunned") continue;
+    const dx = b.x - s.x;
+    const dz = b.z - s.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1.2 || dist > bestDist) continue;
+    const dot = (dx * fwdX + dz * fwdZ) / dist;
+    if (dot > 0.72) {
+      bestDist = dist;
+      const tFlight = dist / launchSpeed;
+      targetX = b.x + b.vx * tFlight * 0.65;
+      targetY = b.y + 1.2;
+      targetZ = b.z + b.vz * tFlight * 0.65;
+    }
+  }
+
+  if (targetX !== null && targetY !== null && targetZ !== null) {
+    const dx = targetX - s.x;
+    const dy = targetY - (s.y + 1.35);
+    const dz = targetZ - s.z;
+    const d3 = Math.max(0.01, Math.hypot(dx, dy, dz));
+    vx = (dx / d3) * launchSpeed;
+    vy = (dy / d3) * launchSpeed + 1.8;
+    vz = (dz / d3) * launchSpeed;
+  }
+
+  ctx.projectiles.push({
+    id: ctx.nextProjectileId++,
+    active: true,
+    x: s.x + fwdX * 0.85,
+    y: s.y + s.airHeightM + 1.35,
+    z: s.z + fwdZ * 0.85,
+    vx,
+    vy,
+    vz,
+    life: 2.1,
+  });
+
+  setBanner(s, `❄️ SNOWBALL LAUNCHED! (${s.snowballs} LEFT)`, "power", 0.95);
+}
+
+function finalizeRun(
+  s: SnowSimState,
+  config: MountainConfig,
+  caughtLift: boolean,
+): RunScoreBreakdown {
+  if (caughtLift) {
+    s.caughtBaseLift = true;
+    awardPoints(s, 1500, false);
+  }
+  const timeBonus = Math.max(0, Math.round((88 - s.runTimeSec) * 16));
+  awardPoints(s, timeBonus, false);
+
+  const rawJudge =
+    3.4 +
+    Math.min(2.2, s.perfectBoosts * 0.24) +
+    Math.min(1.3, s.gatesCleared * 0.16 + s.railsGrinded * 0.35 + s.grabsLanded * 0.32) +
+    Math.min(1.1, s.jerrysBonked * 0.35 + s.treesThreaded * 0.12) +
+    Math.min(1.1, (s.maxSpeedKmh / 88) * 1.0) +
+    (caughtLift ? 0.9 : 0.2) -
+    Math.min(2.8, s.crashes * 0.85);
+  const judgeRating = Number(clamp(rawJudge, 1.0, 10.0).toFixed(1));
+
+  let highlight = "Clean Alpine Run!";
+  if (caughtLift && s.crashes === 0 && (s.railsGrinded >= 2 || s.gatesCleared >= 5)) {
+    highlight = "🏆 Complete Mountain Mastery — Gates, Park & Chairlift Catch!";
+  } else if (s.grabsLanded >= 2) {
+    highlight = `🏔️ Big-Air Style — Stomped ${s.grabsLanded} Grab Tricks!`;
+  } else if (s.railsGrinded >= 2) {
+    highlight = `🛹 Terrain Park Boss — Grinded ${s.railsGrinded} Rails!`;
+  } else if (s.gatesCleared >= 5) {
+    highlight = `🏁 GS Race Precision — Threaded ${s.gatesCleared} Slalom Gates!`;
+  } else if (s.jerrysBonked >= 3) {
+    highlight = `❄️ Snowball Sniper — Bonked ${s.jerrysBonked} Jerrys!`;
+  } else if (caughtLift) {
+    highlight = "🚡 Threaded the Base Lift Entrance (+1,500)!";
+  }
+
+  const breakdown: RunScoreBreakdown = {
+    runNumber: 1,
+    discipline: s.discipline,
+    presetId: config.preset,
+    totalPoints: Math.round(s.runScore),
+    judgeRating,
+    runTimeSec: Number(s.runTimeSec.toFixed(1)),
+    verticalDropM: Math.round(s.verticalDropM),
+    maxSpeedKmh: Math.round(s.maxSpeedKmh),
+    perfectBoosts: s.perfectBoosts,
+    bestStreak: s.bestStreak,
+    gatesCleared: s.gatesCleared,
+    railsGrinded: s.railsGrinded,
+    grabsLanded: s.grabsLanded,
+    jerrysBonked: s.jerrysBonked,
+    jerrysDodged: s.jerrysDodged,
+    treesThreaded: s.treesThreaded,
+    bearsEvaded: s.bearsEvaded,
+    airsLanded: s.airsLanded,
+    crashes: s.crashes,
+    caughtBaseLift: caughtLift,
+    highlight,
+  };
+
+  s.lastCompletedRun = breakdown;
+  s.lastCompletedRunId += 1;
+  return breakdown;
+}
+
+export function stepSnowPhysics(
+  s: SnowSimState,
+  input: ControlInput,
+  dt: number,
+  simTime: number,
+  config: MountainConfig,
+  gear: GearConfig,
+  difficulty: Difficulty,
+  ctx: SnowSimContext,
+): SnowSimState {
+  s.discipline = gear.discipline;
+  const handling = computeGearHandling(gear);
+
+  // Consume input edges cleanly
+  const spacePressed = input.spacePressCount > s.lastSpacePressCount;
+  const spaceReleased = input.spaceReleaseCount > s.lastSpaceReleaseCount;
+  const snowballTriggered = input.snowballTriggerCount > s.lastSnowballTriggerCount;
+  const jumpTriggered = input.jumpTriggerCount > s.lastJumpTriggerCount;
+  s.lastSpacePressCount = input.spacePressCount;
+  s.lastSpaceReleaseCount = input.spaceReleaseCount;
+  s.lastSnowballTriggerCount = input.snowballTriggerCount;
+  s.lastJumpTriggerCount = input.jumpTriggerCount;
+
+  // Tick timers
+  if (s.bannerTimer > 0) s.bannerTimer = Math.max(0, s.bannerTimer - dt);
+  if (s.polePlantTimer > 0) s.polePlantTimer = Math.max(0, s.polePlantTimer - dt);
+  if (s.polePlantWindowSec > 0) s.polePlantWindowSec = Math.max(0, s.polePlantWindowSec - dt);
+  if (s.polePlantPreBufferSec > 0) s.polePlantPreBufferSec = Math.max(0, s.polePlantPreBufferSec - dt);
+  if (s.pumpPulse > 0) s.pumpPulse = Math.max(0, s.pumpPulse - dt * 2.2);
+  if (s.boostTimer > 0) s.boostTimer = Math.max(0, s.boostTimer - dt);
+  if (s.immunityTimer > 0) s.immunityTimer = Math.max(0, s.immunityTimer - dt);
+  if (s.throwAnimTimer > 0) s.throwAnimTimer = Math.max(0, s.throwAnimTimer - dt);
+  if (s.airCooldown > 0) s.airCooldown = Math.max(0, s.airCooldown - dt);
+  if (s.flowDecayTimer > 0) {
+    s.flowDecayTimer = Math.max(0, s.flowDecayTimer - dt);
+    if (s.flowDecayTimer === 0) s.flowStreak = 0;
+  }
+
+  for (let i = ctx.bursts.length - 1; i >= 0; i--) {
+    ctx.bursts[i].age += dt;
+    if (ctx.bursts[i].age > 0.9) ctx.bursts.splice(i, 1);
+  }
+
+  // ── 1. SUMMIT CHAIRLIFT UNLOAD PHASE ────────────────────────────────────
+  if (s.phase === "lift_unload") {
+    const accelRate = input.up || spacePressed ? 1.45 : 0.62;
+    s.liftProgress = Math.min(1, s.liftProgress + dt * accelRate);
+    const t = s.liftProgress;
+    const ease = t * t * (3 - 2 * t);
+
+    s.z = 20 - ease * 19;
+    s.x = LIFT_X - ease * 6.5;
+    s.y = sampleMountainHeight(s.x, s.z, config, ctx.world.kickers);
+    s.headingRad = -0.34 * ease;
+    s.speedMs = 6.5 + ease * 4.5;
+    s.speedKmh = s.speedMs * 3.6;
+    s.vx = Math.sin(s.headingRad) * s.speedMs;
+    s.vz = -Math.cos(s.headingRad) * s.speedMs;
+    s.edgeLean = -0.15 * Math.sin(t * Math.PI);
+    s.rollRad = s.edgeLean * 0.25;
+    s.pitchRad = -0.12;
+    s.sprayIntensity = 0.15;
+
+    if (s.liftProgress >= 1) {
+      s.phase = "riding";
+      setBanner(
+        s,
+        s.discipline === "ski"
+          ? "🎿 DROP IN! CARVE GATES, HIT RAILS & POLE PLANT [SPACE]"
+          : "🏂 DROP IN! CARVE GATES, HIT RAILS & CROUCH PUMP [SPACE]",
+        "boost",
+        2.2,
+      );
+    }
+    return s;
+  }
+
+  // ── 2. BASE CHAIRLIFT LOAD / RIDE-UP PHASE ──────────────────────────────
+  if (s.phase === "lift_load") {
+    s.liftProgress = Math.min(1, s.liftProgress + dt * 0.38);
+    const t = s.liftProgress;
+    if (t < 0.35) {
+      const u = t / 0.35;
+      s.x += (LIFT_X - s.x) * expDamp(9, dt);
+      s.z += (BASE_LIFT_Z - 2 - s.z) * expDamp(7, dt);
+      s.y = sampleMountainHeight(s.x, s.z, config, ctx.world.kickers);
+      s.headingRad += (Math.PI - s.headingRad) * expDamp(6, dt);
+      s.speedMs = Math.max(0, s.speedMs * (1 - dt * 3.2));
+      s.speedKmh = s.speedMs * 3.6;
+      s.edgeLean *= 0.85;
+      s.rollRad *= 0.85;
+      s.speedCheckBlend *= 0.85;
+      s.sprayIntensity = 0.2 * (1 - u);
+    } else {
+      const u = (t - 0.35) / 0.65;
+      s.x = LIFT_X + 1.5;
+      s.z = BASE_LIFT_Z + u * 34;
+      const groundY = sampleMountainHeight(s.x, s.z, config, ctx.world.kickers);
+      s.y = groundY + 0.5 + Math.min(5.2, u * 9.5);
+      s.headingRad = Math.PI;
+      s.speedMs = 5.4;
+      s.speedKmh = 19.4;
+      s.edgeLean = 0;
+      s.rollRad = Math.sin(simTime * 2.5) * 0.04;
+      s.pitchRad = 0.06;
+      s.sprayIntensity = 0;
+    }
+
+    if (s.liftProgress >= 1) {
+      s.phase = "finished";
+      finalizeRun(s, config, true);
+    }
+    return s;
+  }
+
+  if (s.phase === "finished") {
+    s.speedMs = Math.max(0, s.speedMs * (1 - dt * 2.5));
+    s.speedKmh = s.speedMs * 3.6;
+    s.sprayIntensity = 0;
+    return s;
+  }
+
+  s.runTimeSec += dt;
+
+  // ── 3. WIPEOUT RECOVERY PHASE ───────────────────────────────────────────
+  if (s.phase === "wipeout") {
+    s.onRail = false;
+    s.activeRailId = -1;
+    s.activeGrab = "none";
+    s.speedCheckBlend = 0;
+    s.wipeoutTimer = Math.max(0, s.wipeoutTimer - dt);
+    s.speedMs = Math.max(0, s.speedMs * (1 - dt * 3.2));
+    s.speedKmh = s.speedMs * 3.6;
+    s.vx = Math.sin(s.headingRad) * s.speedMs;
+    s.vz = -Math.cos(s.headingRad) * s.speedMs;
+    s.x = clamp(s.x + s.vx * dt, -TRAIL_HALF_WIDTH + 2, TRAIL_HALF_WIDTH - 2);
+    s.z = clamp(s.z + s.vz * dt, BASE_LIFT_Z + 12, 0);
+    s.y = sampleMountainHeight(s.x, s.z, config, ctx.world.kickers);
+    s.airHeightM = 0;
+    s.sprayIntensity = s.wipeoutTimer > 0.7 ? 0.85 : 0.1;
+
+    if (s.wipeoutTimer <= 0) {
+      s.phase = "riding";
+      s.wipeoutCause = "none";
+      s.speedMs = 8.5;
+      s.headingRad *= 0.35;
+      s.edgeLean = 0;
+      s.crouchDepth = 0;
+      s.crouchCharge = 0;
+      s.immunityTimer = 2.0;
+      s.immunityDuration = 2.0;
+      setBanner(s, "BACK ON YOUR EDGES — KEEP SHREDDING!", "neutral", 1.3);
+    }
+    stepWorldEntities(s, dt, simTime, config, difficulty, handling, ctx);
+    return s;
+  }
+
+  // ── 4. ACTIVE RIDING PHYSICS ────────────────────────────────────────────
+  const terrain = sampleMountain(s.x, s.z, config, ctx.world.kickers);
+  const isSki = gear.discipline === "ski";
+  const steerInput = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  const tucking = input.up;
+  const speedChecking = input.down && s.airHeightM <= 0.12 && !s.onRail;
+
+  if (snowballTriggered) {
+    launchSnowball(s, ctx);
+  }
+
+  // ── 4A. PARK RAIL GRINDING MODE ─────────────────────────────────────────
+  if (s.onRail) {
+    const rail = ctx.world.rails.find((r) => r.id === s.activeRailId);
+    if (!rail || s.z <= rail.zEnd) {
+      // Smooth exit pop off the end of the rail!
+      s.onRail = false;
+      s.activeRailId = -1;
+      s.airVy = 3.8;
+      s.airHeightM = Math.max(0.5, rail ? rail.heightOffset : 0.7);
+      s.airPeakHeightM = s.airHeightM;
+      s.airSpinRad = 0;
+      s.airSpinTotalRad = 0;
+      s.wasAirborne = true;
+      const finishBonus = 320 + Math.round(s.railGrindPts);
+      awardPoints(s, finishBonus, true);
+      if (rail && !rail.grinded) {
+        rail.grinded = true;
+        s.railsGrinded += 1;
+      }
+      spawnBurst(ctx, s.x, s.y + 0.4, s.z, rail?.color ?? "#38bdf8", 1.1);
+      const slideStyle = Math.abs(s.railTweakYaw) > 0.65 ? "BOARDSLIDE" : "50-50 GRIND";
+      setBanner(s, `🛹 CLEAN ${slideStyle}! +${finishBonus}`, "boost", 1.5);
+      s.railTweakYaw = 0;
+      s.railGrindSec = 0;
+      s.railGrindPts = 0;
+    } else {
+      // Locked onto the rail!
+      s.railGrindSec += dt;
+      s.speedMs = clamp(s.speedMs + 2.2 * dt, 11.5, 28);
+      s.speedKmh = s.speedMs * 3.6;
+      if (s.speedKmh > s.maxSpeedKmh) s.maxSpeedKmh = s.speedKmh;
+      s.x += (rail.x - s.x) * expDamp(18, dt);
+      s.z -= s.speedMs * dt;
+      s.headingRad += (0 - s.headingRad) * expDamp(14, dt);
+      s.edgeLean *= 0.85;
+      s.rollRad = Math.sin(simTime * 8) * 0.08;
+      s.speedCheckBlend = 0;
+
+      // Hold ← / → to tweak into a stylish 90° Boardslide / Lipslide!
+      const targetTweak = steerInput !== 0 ? steerInput * 1.38 : 0;
+      s.railTweakYaw += (targetTweak - s.railTweakYaw) * expDamp(11, dt);
+
+      const railY = sampleRailSurfaceY(rail, s.z, config, ctx.world.kickers);
+      const groundY = sampleMountainHeight(s.x, s.z, config, ctx.world.kickers);
+      s.y = groundY;
+      s.airHeightM = Math.max(0.15, railY - groundY);
+      s.pitchRad = -0.22;
+      s.sprayIntensity = 0.72;
+
+      const styleMult = Math.abs(s.railTweakYaw) > 0.65 ? 1.55 : 1.0;
+      s.railGrindPts += dt * 360 * styleMult;
+
+      // Periodic grind spark burst!
+      if (Math.floor(s.railGrindSec * 10) !== Math.floor((s.railGrindSec - dt) * 10)) {
+        spawnBurst(ctx, s.x, railY + 0.05, s.z, "#fde047", 0.35);
+      }
+
+      // Press A to pop cleanly off the rail early into a spin/grab!
+      if (jumpTriggered) {
+        s.onRail = false;
+        s.activeRailId = -1;
+        s.airVy = 6.2;
+        s.wasAirborne = true;
+        s.airPeakHeightM = s.airHeightM;
+        s.airSpinRad = 0;
+        s.airSpinTotalRad = 0;
+        const popBonus = 260 + Math.round(s.railGrindPts);
+        awardPoints(s, popBonus, true);
+        if (!rail.grinded) {
+          rail.grinded = true;
+          s.railsGrinded += 1;
+        }
+        setBanner(s, `🛹 RAIL POP-OUT! +${popBonus} — SPIN & GRAB!`, "boost", 1.3);
+        s.railTweakYaw = 0;
+        s.railGrindSec = 0;
+        s.railGrindPts = 0;
+      }
+
+      s.verticalDropM = Math.max(0, ctx.world.summitElevationM - s.y);
+      s.progressPct = clamp((-s.z / RUN_LENGTH) * 100, 0, 100);
+      stepWorldEntities(s, dt, simTime, config, difficulty, handling, ctx);
+      return s;
+    }
+  }
+
+  // ── 4B. SPEED CHECK / HOCKEY-STOP BRAKING (DOWN / S) ────────────────────
+  if (speedChecking) {
+    if (s.speedCheckBlend < 0.15) {
+      s.speedCheckDir = steerInput !== 0 ? (steerInput > 0 ? 1 : -1) : s.edgeLean >= 0 ? 1 : -1;
+    }
+    s.speedCheckBlend += (1.0 - s.speedCheckBlend) * expDamp(14, dt);
+    if (s.bannerTimer <= 0.1 && s.speedMs > 10) {
+      setBanner(s, "🛑 SPEED CHECK — SCRUBBING SPEED!", "neutral", 0.55);
+    }
+  } else {
+    s.speedCheckBlend += (0 - s.speedCheckBlend) * expDamp(12, dt);
+  }
+
+  // Track turn direction changes for Skiing Pole Plant Timing Window
+  const prevTurnSign = s.lastTurnSign;
+  const switchedTurn =
+    steerInput !== 0 &&
+    ((prevTurnSign !== 0 && steerInput !== prevTurnSign) ||
+      (prevTurnSign === 0 && Math.abs(s.edgeLean) < 0.24));
+
+  if (switchedTurn) {
+    s.polePlantWindowSec = 0.44;
+    if (isSki && s.polePlantPreBufferSec > 0 && s.airHeightM <= 0.15) {
+      s.polePlantPreBufferSec = 0;
+      triggerSkiPolePlantBoost(s, ctx, steerInput > 0 ? 1 : -1, true, handling);
+    }
+  }
+
+  if (steerInput !== 0) {
+    s.lastTurnSign = steerInput > 0 ? 1 : -1;
+    s.carveHoldSec = Math.min(2.0, s.carveHoldSec + dt);
+  } else {
+    s.carveHoldSec = Math.max(0, s.carveHoldSec - dt * 1.4);
+  }
+
+  // ── 4C. SKI POLE PLANT vs SNOWBOARD CROUCH PUMP (ON SNOW) ───────────────
+  const isAirborne = s.airHeightM > 0.24;
+  if (!isAirborne) {
+    s.activeGrab = "none";
+    if (isSki) {
+      s.crouchDepth += ((tucking ? 0.55 : speedChecking ? 0.35 : 0) - s.crouchDepth) * expDamp(8, dt);
+      s.crouchCharge = 0;
+      s.onRollerBoostZone = false;
+
+      s.polePlantReady =
+        s.polePlantWindowSec > 0 || (Math.abs(s.edgeLean) > 0.34 && s.carveHoldSec > 0.12);
+
+      if (spacePressed) {
+        const plantSide: -1 | 1 =
+          steerInput !== 0 ? (steerInput > 0 ? 1 : -1) : s.edgeLean >= 0 ? -1 : 1;
+        const inInitiationWindow = s.polePlantWindowSec > 0;
+        const isTransitioningEdge =
+          Math.abs(s.edgeLean) > 0.22 && steerInput !== 0 && Math.sign(steerInput) !== Math.sign(s.edgeLean);
+        const isLoadedCarve = Math.abs(s.edgeLean) > 0.34 && s.carveHoldSec > 0.12;
+
+        if (inInitiationWindow || isTransitioningEdge) {
+          s.polePlantWindowSec = 0;
+          triggerSkiPolePlantBoost(s, ctx, plantSide, true, handling);
+        } else if (isLoadedCarve) {
+          s.polePlantPreBufferSec = 0.48;
+          s.polePlantTimer = 0.32;
+          s.polePlantSide = plantSide;
+          s.polePlantQuality = "good";
+          const sideX = Math.cos(s.headingRad) * plantSide * 0.72;
+          const sideZ = Math.sin(s.headingRad) * plantSide * 0.72;
+          s.polePlantPos = [s.x + sideX, s.y, s.z + sideZ];
+          spawnBurst(ctx, s.x + sideX, s.y + 0.12, s.z + sideZ, "#e0f2fe", 0.55);
+          s.boostTimer = Math.max(s.boostTimer, 0.32);
+          s.boostStrength = Math.max(s.boostStrength, 0.55);
+        } else {
+          s.polePlantTimer = 0.26;
+          s.polePlantSide = plantSide;
+          s.polePlantQuality = "early";
+          s.boostTimer = Math.max(s.boostTimer, 0.22);
+          s.boostStrength = Math.max(s.boostStrength, 0.35);
+          setBanner(s, "🎿 POLE PUSH — PLANT AS YOU INITIATE A TURN FOR BOOST!", "neutral", 1.2);
+        }
+      }
+    } else {
+      // SNOWBOARDING: CROUCH PUMP
+      s.polePlantReady = false;
+      s.onRollerBoostZone = terrain.rollerCompression > 0.52 || Math.abs(s.edgeLean) > 0.42;
+
+      if (input.spaceDown) {
+        s.crouchDepth += (1.0 - s.crouchDepth) * expDamp(11, dt);
+        const chargeRate = 1.85 + (s.onRollerBoostZone ? 0.95 : 0) + Math.abs(s.edgeLean) * 0.55;
+        s.crouchCharge = Math.min(1.0, s.crouchCharge + dt * chargeRate);
+      } else {
+        if (spaceReleased && s.crouchCharge >= 0.18) {
+          triggerBoardCrouchPumpBoost(s, ctx, terrain.rollerCompression, handling);
+        }
+        s.crouchDepth += ((tucking ? 0.45 : speedChecking ? 0.4 : 0) - s.crouchDepth) * expDamp(10, dt);
+        s.crouchCharge = Math.max(0, s.crouchCharge - dt * 3.5);
+      }
+    }
+  } else {
+    // ── 4D. MID-AIR GRABS, SPINS & TWEAKS! ────────────────────────────────
+    s.polePlantReady = false;
+    const holdingGrab = input.grabDown || input.spaceDown;
+    if (holdingGrab) {
+      if (s.activeGrab === "none") {
+        s.activeGrab = selectGrabType(gear.discipline, input);
+        s.grabNameEarned = GRAB_LABELS[s.activeGrab];
+      }
+      s.grabHoldSec += dt;
+      s.crouchDepth += (0.85 - s.crouchDepth) * expDamp(14, dt);
+      if (s.bannerTimer <= 0.15) {
+        setBanner(s, `✋ ${GRAB_LABELS[s.activeGrab]}!`, "power", 0.55);
+      }
+    } else {
+      s.activeGrab = "none";
+      s.crouchDepth += (0.35 - s.crouchDepth) * expDamp(10, dt);
+    }
+  }
+
+  // ── 4E. EDGE CARVING, SPEED, AND GRAVITY (WITH SHAPE MODIFIERS!) ────────
+  const edgeResponsiveness =
+    (isSki ? 7.8 + gear.edgeStiffness * 3.5 : 6.2 + gear.edgeStiffness * 2.8) * handling.carveTurnMult;
+  const targetEdge = steerInput !== 0 ? steerInput : 0;
+  s.edgeLean += (targetEdge - s.edgeLean) * expDamp(edgeResponsiveness, dt);
+
+  const boostCarveBonus = s.boostTimer > 0 ? 1.24 : 1.0;
+  const powderFloatPenalty = Math.max(0, 1 - (terrain.powderMask * 0.14) / handling.powderFloatMult);
+  const baseTurnRate =
+    (isSki ? 1.82 : 1.64) *
+    (0.82 + gear.edgeStiffness * 0.34) *
+    handling.carveTurnMult *
+    (1 - s.speedCheckBlend * 0.25);
+
+  if (!isAirborne) {
+    s.headingRad += s.edgeLean * baseTurnRate * boostCarveBonus * powderFloatPenalty * dt;
+    s.headingRad = clamp(s.headingRad, -1.32, 1.32);
+    s.airPitchTweak += (0 - s.airPitchTweak) * expDamp(12, dt);
+  } else {
+    // Mid-air spins & pitch tweaks (scaled by Board/Ski Shape spin agility!)
+    const spinRate = steerInput * (isSki ? 5.3 : 5.9) * handling.spinAgilityMult;
+    s.airSpinRad += spinRate * dt;
+    s.airSpinTotalRad += Math.abs(spinRate * dt);
+    const pitchInput = (input.up ? 1 : 0) - (input.down ? 1 : 0);
+    s.airPitchTweak += (pitchInput * 0.42 - s.airPitchTweak) * expDamp(9, dt);
+  }
+
+  // Gravity & speed integration
+  const cosHead = Math.cos(s.headingRad);
+  const localSlopeRad = (terrain.slopeDeg * Math.PI) / 180;
+  const slopeAccel = GRAVITY * Math.sin(localSlopeRad) * Math.max(0.18, cosHead) * 1.48;
+
+  const boostAccel = s.boostTimer > 0 ? (6.8 + s.boostStrength * 6.2) : 0;
+  const tuckAccel = tucking && !isAirborne ? 2.4 : 0;
+
+  const waxFactor = (0.88 + gear.waxSpeed * 0.24) * handling.speedMult;
+  const effectivePowDrag = (terrain.powderMask * (isSki ? 0.011 : 0.006)) / handling.powderFloatMult;
+  const snowDrag = (0.011 + effectivePowDrag) / waxFactor;
+  const aeroDrag = tucking || s.crouchDepth > 0.5 ? 0.0052 : 0.0076;
+  const carveDrag = Math.abs(s.edgeLean) * (s.boostTimer > 0 ? 0.04 : 0.14);
+  // Crisp, responsive Speed Check / Hockey-Stop braking!
+  const brakeDrag = s.speedCheckBlend * 2.75 * handling.brakeGripMult;
+
+  const targetSpeedDelta =
+    (slopeAccel +
+      boostAccel +
+      tuckAccel -
+      s.speedMs * (snowDrag * s.speedMs * 0.12 + aeroDrag * s.speedMs * 0.08 + carveDrag + brakeDrag)) *
+    dt;
+
+  const maxSpeedMs = (isSki ? 32.0 : 29.5) * waxFactor + (s.boostTimer > 0 ? 5.5 : 0);
+  const minCruiseMs = speedChecking ? 2.6 : 6.2;
+  s.speedMs = clamp(s.speedMs + targetSpeedDelta, minCruiseMs, maxSpeedMs);
+  s.speedKmh = s.speedMs * 3.6;
+  if (s.speedKmh > s.maxSpeedKmh) s.maxSpeedKmh = s.speedKmh;
+
+  s.vx = Math.sin(s.headingRad) * s.speedMs;
+  s.vz = -Math.cos(s.headingRad) * s.speedMs;
+  s.x += s.vx * dt;
+  s.z += s.vz * dt;
+
+  const maxX = TRAIL_HALF_WIDTH - 1.5;
+  if (s.x < -maxX) {
+    s.x = -maxX;
+    s.headingRad = Math.max(s.headingRad, 0.22);
+  } else if (s.x > maxX) {
+    s.x = maxX;
+    s.headingRad = Math.min(s.headingRad, -0.22);
+  }
+
+  // ── 4F. BIG-AIR KICKERS, OLLIES & LANDINGS ──────────────────────────────
+  const newTerrain = sampleMountain(s.x, s.z, config, ctx.world.kickers);
+  const wantOllie = jumpTriggered && s.airHeightM <= 0.08 && s.airCooldown <= 0;
+
+  if (s.airHeightM <= 0.05) {
+    if (newTerrain.kickerSlopeBoost > 0.5 && s.speedMs > 10 && s.airCooldown <= 0) {
+      // Big juicy air off sculpted Park Jumps!
+      s.airVy = (6.8 + Math.min(6.4, s.speedMs * 0.28) + (wantOllie ? 2.6 : 0)) * handling.pumpPopMult;
+      s.airHeightM = 0.1;
+      s.airPeakHeightM = 0.1;
+      s.airSpinRad = 0;
+      s.airSpinTotalRad = 0;
+      s.grabHoldSec = 0;
+      s.grabNameEarned = "";
+      s.activeGrab = "none";
+      s.wasAirborne = true;
+      setBanner(s, "🏔️ BIG AIR! ←/→ SPIN · HOLD SPACE / G TO GRAB!", "boost", 1.3);
+    } else if (wantOllie) {
+      s.airVy = (5.4 + s.crouchCharge * 2.5) * handling.pumpPopMult;
+      s.airHeightM = 0.1;
+      s.airPeakHeightM = 0.1;
+      s.airSpinRad = 0;
+      s.airSpinTotalRad = 0;
+      s.grabHoldSec = 0;
+      s.grabNameEarned = "";
+      s.activeGrab = "none";
+      s.wasAirborne = true;
+    }
+  }
+
+  if (s.airHeightM > 0 || s.airVy > 0) {
+    s.airVy -= GRAVITY * 1.38 * dt;
+    s.airHeightM += s.airVy * dt;
+    if (s.airHeightM > s.airPeakHeightM) s.airPeakHeightM = s.airHeightM;
+    if (s.airHeightM <= 0) {
+      s.airHeightM = 0;
+      s.airVy = 0;
+      s.airCooldown = 0.42;
+      if (s.wasAirborne && (s.airPeakHeightM > 0.72 || s.grabHoldSec > 0.12)) {
+        const spins180 = Math.round(s.airSpinTotalRad / Math.PI);
+        const hasGrab = s.grabHoldSec >= 0.14;
+        const grabPts = hasGrab ? Math.round(340 + s.grabHoldSec * 280) : 0;
+        const spinPts = spins180 * 280;
+        const airPts = 260 + Math.round(s.airPeakHeightM * 125) + spinPts + grabPts;
+
+        s.airsLanded += 1;
+        if (hasGrab) s.grabsLanded += 1;
+        awardPoints(s, airPts, true);
+        spawnBurst(ctx, s.x, newTerrain.height + 0.15, s.z, hasGrab ? "#38bdf8" : "#f0f9ff", 1.05);
+
+        const spinStr = spins180 >= 1 ? `${spins180 * 180}° ` : "";
+        const grabStr = hasGrab && s.grabNameEarned ? `${s.grabNameEarned} ` : "ALPINE AIR ";
+        setBanner(s, `🏔️ STOMPED ${spinStr}${grabStr}! +${airPts}`, "boost", 1.75);
+      }
+      s.airSpinRad = 0;
+      s.airSpinTotalRad = 0;
+      s.airPeakHeightM = 0;
+      s.grabHoldSec = 0;
+      s.grabNameEarned = "";
+      s.activeGrab = "none";
+      s.wasAirborne = false;
+    }
+  }
+
+  s.y = newTerrain.height;
+  s.pitchRad = -((newTerrain.slopeDeg * Math.PI) / 180) * Math.cos(s.headingRad) * 0.82;
+  const targetRoll = s.edgeLean * (isSki ? 0.58 : 0.72) * (0.6 + Math.min(0.5, s.speedMs / 30));
+  s.rollRad += (targetRoll - s.rollRad) * expDamp(10, dt);
+
+  const carveSpray = Math.abs(s.edgeLean) * Math.min(1, s.speedMs / 18);
+  const brakeSpray = s.speedCheckBlend * Math.min(1.25, s.speedMs / 10);
+  const powBonus = 0.65 + newTerrain.powderMask * 0.75;
+  s.sprayIntensity =
+    s.airHeightM > 0.2
+      ? 0
+      : clamp((carveSpray * 0.85 + brakeSpray + (s.boostTimer > 0 ? 0.35 : 0)) * powBonus, 0, 1.45);
+
+  s.verticalDropM = Math.max(0, ctx.world.summitElevationM - s.y);
+  s.progressPct = clamp((-s.z / RUN_LENGTH) * 100, 0, 100);
+
+  if (Math.abs(s.edgeLean) > 0.32 && s.speedMs > 12) {
+    awardPoints(s, dt * (28 + s.speedMs * 1.4), true);
+  }
+
+  if (s.z < -1025 && s.z > -1060 && s.bannerTimer <= 0.1) {
+    setBanner(
+      s,
+      "🚡 BASE SKI LIFT ENTRANCE AHEAD — SPEED CHECK [↓] & AIM RIGHT!",
+      "lift",
+      2.2,
+    );
+  }
+
+  // ── 5. STEP GATES, RAILS, PICKUPS, TREES, JERRYS & BEARS ────────────────
+  stepWorldEntities(s, dt, simTime, config, difficulty, handling, ctx);
+
+  // ── 6. BASE LIFT ENTRANCE / FINISH CHECK ────────────────────────────────
+  if (s.z <= BASE_LIFT_Z + 12 && Math.abs(s.x - LIFT_X) <= LIFT_CORRAL_HALF_WIDTH) {
+    s.phase = "lift_load";
+    s.liftProgress = 0;
+    s.airHeightM = 0;
+    s.onRail = false;
+    setBanner(s, "🚡 LIFT CAUGHT! +1,500 — HOPPING ON CHAIRLIFT!", "lift", 3.0);
+    spawnBurst(ctx, s.x, s.y + 0.5, s.z, "#38bdf8", 1.1);
+  } else if (s.z <= BASE_LIFT_Z - 14) {
+    s.phase = "finished";
+    setBanner(s, "🏔️ BASE LODGE FINISH!", "lift", 2.8);
+    finalizeRun(s, config, false);
+  }
+
+  return s;
+}
+
+function triggerSkiPolePlantBoost(
+  s: SnowSimState,
+  ctx: SnowSimContext,
+  plantSide: -1 | 1,
+  perfect: boolean,
+  handling: GearHandlingProfile,
+) {
+  s.polePlantTimer = 0.38;
+  s.polePlantSide = plantSide;
+  s.polePlantQuality = perfect ? "perfect" : "good";
+  const sideX = Math.cos(s.headingRad) * plantSide * 0.78;
+  const sideZ = Math.sin(s.headingRad) * plantSide * 0.78;
+  s.polePlantPos = [s.x + sideX, s.y, s.z + sideZ];
+  spawnBurst(ctx, s.x + sideX, s.y + 0.15, s.z + sideZ, "#7dd3fc", 0.9);
+
+  s.flowStreak = Math.min(8, s.flowStreak + 1);
+  if (s.flowStreak > s.bestStreak) s.bestStreak = s.flowStreak;
+  s.flowDecayTimer = 4.6;
+  s.perfectBoosts += 1;
+
+  s.boostTimer = 0.72;
+  s.boostStrength = (1.0 + Math.min(0.65, (s.flowStreak - 1) * 0.12)) * handling.pumpPopMult;
+  s.speedMs = Math.min(36, s.speedMs + (3.4 + s.flowStreak * 0.25) * handling.pumpPopMult);
+
+  const pts = 320 * s.flowStreak;
+  awardPoints(s, pts, true);
+  setBanner(
+    s,
+    `⚡ PERFECT POLE PLANT ×${s.flowStreak}! +${pts}`,
+    "boost",
+    1.35,
+    "Chain pole plants through GS racing gates for massive speed & snowballs!",
+  );
+}
+
+function triggerBoardCrouchPumpBoost(
+  s: SnowSimState,
+  ctx: SnowSimContext,
+  rollerCompression: number,
+  handling: GearHandlingProfile,
+) {
+  const charge = s.crouchCharge;
+  const isRoller = rollerCompression > 0.52;
+  const isStrong = charge >= 0.52;
+
+  s.pumpPulse = 1.0;
+  s.crouchCharge = 0;
+
+  if (isStrong || isRoller) {
+    s.flowStreak = Math.min(8, s.flowStreak + 1);
+    if (s.flowStreak > s.bestStreak) s.bestStreak = s.flowStreak;
+    s.flowDecayTimer = 4.6;
+    s.perfectBoosts += 1;
+  }
+
+  const mult = Math.max(1, s.flowStreak);
+  s.boostTimer = 0.52 + charge * 0.34;
+  s.boostStrength = (0.65 + charge * 0.85 + (isRoller ? 0.25 : 0)) * handling.pumpPopMult;
+  s.speedMs = Math.min(35, s.speedMs + (2.2 + charge * 2.8 + (isRoller ? 0.9 : 0)) * handling.pumpPopMult);
+
+  spawnBurst(ctx, s.x, s.y + 0.1, s.z, "#bae6fd", 0.7 + charge * 0.5);
+
+  const basePts = Math.round((180 + charge * 200 + (isRoller ? 120 : 0)) * mult);
+  awardPoints(s, basePts, true);
+  setBanner(
+    s,
+    isRoller
+      ? `🔥 ROLLER CROUCH PUMP ×${mult}! +${basePts}`
+      : isStrong
+        ? `⚡ CAMBER PUMP BOOST ×${mult}! +${basePts}`
+        : `🏂 MINI PUMP! +${basePts}`,
+    "boost",
+    1.3,
+    "Hold SPACE through carves & dips, release to spring out — hold SPACE in air to GRAB!",
+  );
+}
+
+function triggerWipeout(
+  s: SnowSimState,
+  ctx: SnowSimContext,
+  cause: SnowSimState["wipeoutCause"],
+  difficulty: Difficulty,
+  msg: string,
+) {
+  if (s.immunityTimer > 0) {
+    spawnBurst(ctx, s.x, s.y + 0.8, s.z, "#38bdf8", 1.0);
+    return;
+  }
+
+  if (difficulty === "easy") {
+    s.speedMs = Math.max(7.5, s.speedMs * 0.68);
+    spawnBurst(ctx, s.x, s.y + 0.6, s.z, "#e0f2fe", 0.8);
+    setBanner(s, `😅 CLOSE CALL (${cause.toUpperCase()}) — EASY MODE SAVED YOU!`, "warn", 1.25);
+    return;
+  }
+
+  s.phase = "wipeout";
+  s.wipeoutCause = cause;
+  s.wipeoutDuration = cause === "bear" ? 1.8 : 1.4;
+  s.wipeoutTimer = s.wipeoutDuration;
+  s.crashes += 1;
+  s.flowStreak = 0;
+  s.gateCombo = 0;
+  s.crouchCharge = 0;
+  s.boostTimer = 0;
+  spawnBurst(ctx, s.x, s.y + 0.7, s.z, "#ffffff", 1.4);
+  setBanner(s, msg, "warn", 1.9);
+}
+
+function stepWorldEntities(
+  s: SnowSimState,
+  dt: number,
+  simTime: number,
+  config: MountainConfig,
+  difficulty: Difficulty,
+  handling: GearHandlingProfile,
+  ctx: SnowSimContext,
+) {
+  const { world, projectiles } = ctx;
+  const ridingActive = s.phase === "riding";
+
+  // ── A. Park Rail Entry Lock-On! ─────────────────────────────────────────
+  if (ridingActive && !s.onRail) {
+    const magnetHalfWidth = 1.45 + handling.railMagnetBonus;
+    for (const r of world.rails) {
+      if (s.z <= r.zStart + 1.2 && s.z >= r.zEnd + 2.5) {
+        if (Math.abs(s.x - r.x) < magnetHalfWidth && s.airHeightM < 2.1) {
+          s.onRail = true;
+          s.activeRailId = r.id;
+          s.railGrindSec = 0;
+          s.railGrindPts = 0;
+          s.railTweakYaw = 0;
+          s.airVy = 0;
+          s.wasAirborne = false;
+          s.activeGrab = "none";
+          spawnBurst(ctx, r.x, sampleRailSurfaceY(r, s.z, config, world.kickers), s.z, "#fde047", 0.75);
+          setBanner(s, "🛹 LOCKED ON RAIL! ←/→ BOARDSLIDE · A POP OFF!", "boost", 1.4);
+          break;
+        }
+      }
+    }
+  }
+
+  // ── B. Giant Slalom Racing Gates! ───────────────────────────────────────
+  if (ridingActive) {
+    for (const g of world.gates) {
+      if (g.passed || g.clipped) continue;
+      // Check when rider crosses the gate's Z plane
+      if (s.z <= g.z + 0.6 && s.z >= g.z - 2.8) {
+        const dx = Math.abs(s.x - g.x);
+        const halfW = g.width * 0.5;
+        if (dx <= halfW - 0.55) {
+          // Cleanly threaded the racing gate!
+          g.passed = true;
+          s.gatesCleared += 1;
+          s.gateCombo = Math.min(8, s.gateCombo + 1);
+          const pts = 300 + s.gateCombo * 120;
+          awardPoints(s, pts, true);
+          spawnBurst(ctx, g.x, g.y + 1.2, g.z, g.color === "red" ? "#f43f5e" : "#38bdf8", 0.85);
+          setBanner(
+            s,
+            `🏁 GATE #${g.number} CLEARED ×${s.gateCombo}! +${pts}`,
+            "boost",
+            1.25,
+          );
+        } else if (Math.abs(dx - halfW) <= 0.85 && s.airHeightM < 2.2) {
+          // Clipped the slalom gate post!
+          g.clipped = true;
+          s.gateCombo = 0;
+          spawnBurst(ctx, s.x, s.y + 1.0, g.z, g.color === "red" ? "#fb7185" : "#60a5fa", 0.95);
+          if (s.immunityTimer <= 0 && difficulty !== "easy") {
+            s.speedMs = Math.max(7.5, s.speedMs * 0.74);
+            setBanner(s, "🚩 CLIPPED RACING GATE! USE [↓] SPEED CHECK TO LINE UP!", "warn", 1.45);
+          } else {
+            setBanner(s, "🚩 BRUSHED GATE POLE — KEEP CARVING!", "neutral", 1.0);
+          }
+        }
+      } else if (s.z < g.z - 3.5 && !g.passed) {
+        // Missed gate resets gate combo silently
+        if (Math.abs(s.x - g.x) < 26) {
+          s.gateCombo = 0;
+        }
+      }
+    }
+  }
+
+  // ── C. Snowball Power-Up Pickups ────────────────────────────────────────
+  for (const p of world.pickups) {
+    if (p.collected) continue;
+    p.spinPhase += dt * 2.6;
+    if (!ridingActive) continue;
+    const dx = p.x - s.x;
+    const dz = p.z - s.z;
+    if (dx * dx + dz * dz < 8.4) {
+      p.collected = true;
+      const gained = Math.min(2, s.maxSnowballs - s.snowballs);
+      s.snowballs = Math.min(s.maxSnowballs, s.snowballs + 2);
+      awardPoints(s, 250, false);
+      spawnBurst(ctx, p.x, p.y, p.z, "#38bdf8", 1.15);
+      setBanner(
+        s,
+        gained > 0
+          ? `❄️ +${gained} SNOWBALLS! (${s.snowballs} READY · PRESS F)`
+          : "❄️ SNOWBALL PACK FULL! +250 PTS",
+        "power",
+        1.5,
+      );
+    }
+  }
+
+  // ── D. Active Snowball Projectiles ──────────────────────────────────────
+  for (let i = projectiles.length - 1; i >= 0; i--) {
+    const pr = projectiles[i];
+    if (!pr.active) {
+      projectiles.splice(i, 1);
+      continue;
+    }
+    pr.life -= dt;
+    pr.vy -= GRAVITY * 0.42 * dt;
+    pr.x += pr.vx * dt;
+    pr.y += pr.vy * dt;
+    pr.z += pr.vz * dt;
+
+    let hitSomething = false;
+
+    for (const j of world.jerrys) {
+      if (j.bonked) continue;
+      const dx = pr.x - j.x;
+      const dz = pr.z - j.z;
+      if (dx * dx + dz * dz < 5.6) {
+        j.bonked = true;
+        j.bonkTimer = 2.6;
+        const sideKick = j.x >= s.x ? 1 : -1;
+        j.bonkVx = sideKick * 10.5 + pr.vx * 0.25;
+        j.bonkVy = 6.2;
+        j.bonkVz = pr.vz * 0.28;
+        s.jerrysBonked += 1;
+        s.immunityTimer = 4.0;
+        s.immunityDuration = 4.0;
+        awardPoints(s, 600, false);
+        spawnBurst(ctx, j.x, j.y + 1.1, j.z, "#7dd3fc", 1.5);
+        setBanner(
+          s,
+          "❄️ JERRY BONKED! +600 · FROST IMMUNITY ACTIVE!",
+          "power",
+          1.9,
+          "You're shielded from crashing while your Frost Aura glows!",
+        );
+        hitSomething = true;
+        break;
+      }
+    }
+
+    if (!hitSomething) {
+      for (const b of world.bears) {
+        if (b.state === "stunned") continue;
+        const dx = pr.x - b.x;
+        const dz = pr.z - b.z;
+        if (dx * dx + dz * dz < 7.8) {
+          b.state = "stunned";
+          b.stateTimer = 4.5;
+          s.bearsEvaded += 1;
+          s.immunityTimer = 4.0;
+          s.immunityDuration = 4.0;
+          awardPoints(s, 900, false);
+          spawnBurst(ctx, b.x, b.y + 1.3, b.z, "#bae6fd", 1.7);
+          setBanner(s, "🐻❄️ BEAR SNOWBALLED! +900 · FROST IMMUNITY ACTIVE!", "power", 2.1);
+          hitSomething = true;
+          break;
+        }
+      }
+    }
+
+    const groundY = sampleMountainHeight(pr.x, pr.z, config, world.kickers);
+    if (hitSomething || pr.life <= 0 || pr.y < groundY - 0.2) {
+      if (!hitSomething) {
+        spawnBurst(ctx, pr.x, Math.max(groundY + 0.1, pr.y), pr.z, "#e0f2fe", 0.55);
+      }
+      projectiles.splice(i, 1);
+    }
+  }
+
+  // ── E. Trees ────────────────────────────────────────────────────────────
+  if (ridingActive && !s.onRail) {
+    for (const t of world.trees) {
+      const dz = Math.abs(t.z - s.z);
+      if (dz > 5.0) continue;
+      const dx = Math.abs(t.x - s.x);
+      if (dx > 5.0) continue;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist < t.radius + 0.42 && s.airHeightM < 2.2) {
+        if (s.immunityTimer > 0) {
+          const pushX = s.x >= t.x ? 1 : -1;
+          s.x = t.x + pushX * (t.radius + 0.7);
+          spawnBurst(ctx, t.x, t.y + 1.2, t.z, "#7dd3fc", 0.8);
+        } else {
+          triggerWipeout(s, ctx, "tree", difficulty, "🌲 YARD SALE! CLIPPED AN ALPINE PINE!");
+          break;
+        }
+      } else if (!t.nearMissed && dist < 3.3 && s.speedMs > 10.5 && s.z < t.z) {
+        t.nearMissed = true;
+        s.treesThreaded += 1;
+        awardPoints(s, 180, true);
+        if (s.bannerTimer <= 0.15) {
+          setBanner(s, "🌲 TREE THREAD! +180", "boost", 1.0);
+        }
+      }
+    }
+  }
+
+  // ── F. Jerrys ───────────────────────────────────────────────────────────
+  const jerrySpeedScale = difficulty === "pro" ? 1.22 : difficulty === "mid" ? 1.0 : 0.78;
+  for (const j of world.jerrys) {
+    if (j.bonked) {
+      j.bonkTimer = Math.max(0, j.bonkTimer - dt);
+      j.bonkVy -= GRAVITY * 1.4 * dt;
+      j.x += j.bonkVx * dt;
+      j.z += j.bonkVz * dt;
+      const gy = sampleMountainHeight(j.x, j.z, config, world.kickers);
+      j.y = Math.max(gy, j.y + j.bonkVy * dt);
+      if (j.y <= gy + 0.05) {
+        j.bonkVx *= Math.max(0, 1 - dt * 3.5);
+        j.bonkVz *= Math.max(0, 1 - dt * 3.5);
+      }
+      continue;
+    }
+
+    const relZ = s.z - j.z;
+    if (Math.abs(relZ) > 135) continue;
+
+    if (j.archetype === "pizza_weaver") {
+      j.z += j.vz * jerrySpeedScale * dt;
+      const sway = Math.sin(simTime * j.swayFreq + j.phase) * j.swayAmp;
+      const targetX = clamp(
+        getTrailCenterX(j.z) + (j.baseX - getTrailCenterX(j.z)) * 0.4 + sway,
+        -38,
+        34,
+      );
+      j.vx = (targetX - j.x) * 2.2;
+      j.x += j.vx * dt;
+      j.headingRad = Math.atan2(j.vx, -j.vz);
+    } else if (j.archetype === "sideslip_scraper") {
+      j.z += j.vz * 0.72 * jerrySpeedScale * dt;
+      const sway = Math.sin(simTime * j.swayFreq * 1.15 + j.phase) * j.swayAmp;
+      let targetX = j.baseX + sway;
+      if (relZ > 6 && relZ < 36 && Math.abs(s.x - j.x) < 16) {
+        targetX = targetX * 0.55 + s.x * 0.45;
+      }
+      targetX = clamp(targetX, -36, 32);
+      j.vx = (targetX - j.x) * 2.4;
+      j.x += j.vx * dt;
+      j.headingRad = Math.atan2(j.vx, -Math.min(-1.5, j.vz));
+    } else {
+      j.vx = Math.sin(simTime * 2.2 + j.phase) * 0.35;
+      j.x += j.vx * dt;
+      j.headingRad = Math.sin(simTime * 1.1 + j.phase) * 0.3;
+    }
+
+    if (j.z < RUN_END_Z + 25) {
+      j.z = RUN_END_Z + 25;
+      j.vz = 0;
+    }
+    j.y = sampleMountainHeight(j.x, j.z, config, world.kickers);
+
+    if (!ridingActive) continue;
+    const dx = j.x - s.x;
+    const dz = j.z - s.z;
+    const dist = Math.hypot(dx, dz);
+
+    if (dist < 1.65 && s.airHeightM < 1.8) {
+      if (s.immunityTimer > 0 || s.onRail) {
+        j.bonked = true;
+        j.bonkTimer = 2.4;
+        j.bonkVx = (j.x >= s.x ? 1 : -1) * 11;
+        j.bonkVy = 5.5;
+        j.bonkVz = s.vz * 0.35;
+        s.jerrysBonked += 1;
+        awardPoints(s, 450, false);
+        spawnBurst(ctx, j.x, j.y + 1.0, j.z, "#38bdf8", 1.35);
+        setBanner(s, "🛡️ FROST SHIELD SMASHED JERRY! +450", "power", 1.4);
+      } else {
+        j.bonked = true;
+        j.bonkTimer = 2.0;
+        j.bonkVx = (j.x >= s.x ? 1 : -1) * 6.5;
+        j.bonkVy = 3.5;
+        j.bonkVz = s.vz * 0.25;
+        triggerWipeout(
+          s,
+          ctx,
+          "jerry",
+          difficulty,
+          "🤡 JERRY CUT YOU OFF! LAUNCH SNOWBALLS [F] NEXT TIME!",
+        );
+      }
+    } else if (!j.nearMissed && dist < 4.4 && s.z < j.z - 0.6) {
+      j.nearMissed = true;
+      s.jerrysDodged += 1;
+      awardPoints(s, 220, true);
+      if (s.bannerTimer <= 0.15) {
+        setBanner(s, "😎 JERRY DODGED! +220", "boost", 1.0);
+      }
+    }
+  }
+
+  // ── G. Mountain Bears ───────────────────────────────────────────────────
+  let maxBearThreat = 0;
+  let nearestBear = 999;
+  const bearAggroDist =
+    (difficulty === "pro" ? 68 : difficulty === "mid" ? 58 : 44) * Math.sqrt(config.bearActivity);
+  const bearChargeSpeed =
+    (difficulty === "pro" ? 15.2 : difficulty === "mid" ? 13.4 : 10.2) *
+    (0.88 + config.bearActivity * 0.12);
+
+  for (const b of world.bears) {
+    const dx = s.x - b.x;
+    const dz = s.z - b.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < nearestBear) nearestBear = dist;
+
+    if (b.state === "stunned") {
+      b.stateTimer = Math.max(0, b.stateTimer - dt);
+      const retX = b.homeX - b.x;
+      const retZ = b.homeZ - b.z;
+      const rLen = Math.max(0.1, Math.hypot(retX, retZ));
+      b.vx = (retX / rLen) * 5.2;
+      b.vz = (retZ / rLen) * 5.2;
+      b.x += b.vx * dt;
+      b.z += b.vz * dt;
+      b.headingRad = Math.atan2(b.vx, -b.vz);
+      b.stridePhase += dt * 7;
+      b.y = sampleMountainHeight(b.x, b.z, config, world.kickers);
+      if (b.stateTimer <= 0) b.state = "patrol";
+      continue;
+    }
+
+    if (dist > 140) continue;
+
+    if (b.state === "patrol") {
+      b.stridePhase += dt * 3.8;
+      const patrolOffset = Math.sin(simTime * 0.45 + b.id * 1.9) * 9.0;
+      const targetX = clamp(b.homeX + patrolOffset * b.patrolDir, -45, 44);
+      b.vx = (targetX - b.x) * 1.2;
+      b.vz = 0;
+      b.x += b.vx * dt;
+      b.headingRad = b.vx >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+
+      if (ridingActive && dist < bearAggroDist && s.z > b.z - 10) {
+        b.state = "alert";
+        b.stateTimer = 0.42;
+        if (s.bannerTimer <= 0.35) {
+          setBanner(s, "🐻 BEAR ON THE SLOPE! BOOST PAST OR SNOWBALL IT [F]!", "warn", 1.7);
+        }
+      }
+    } else if (b.state === "alert") {
+      b.stateTimer -= dt;
+      b.headingRad = Math.atan2(dx, -dz);
+      b.stridePhase += dt * 5;
+      maxBearThreat = Math.max(maxBearThreat, 0.55);
+      if (b.stateTimer <= 0) {
+        b.state = "charge";
+        b.stateTimer = 5.5;
+      }
+    } else if (b.state === "charge") {
+      b.stateTimer -= dt;
+      b.stridePhase += dt * 13.5;
+
+      const leadZ = s.z + s.vz * 0.45;
+      const leadX = s.x + s.vx * 0.3;
+      const cdx = leadX - b.x;
+      const cdz = leadZ - b.z;
+      const cLen = Math.max(0.01, Math.hypot(cdx, cdz));
+      b.vx = (cdx / cLen) * bearChargeSpeed;
+      b.vz = (cdz / cLen) * bearChargeSpeed;
+      b.x = clamp(b.x + b.vx * dt, -TRAIL_HALF_WIDTH, TRAIL_HALF_WIDTH);
+      b.z = clamp(b.z + b.vz * dt, RUN_END_Z + 30, -20);
+      b.headingRad = Math.atan2(b.vx, -b.vz);
+
+      const threat = clamp(1 - dist / 42, 0.25, 1.0);
+      maxBearThreat = Math.max(maxBearThreat, threat);
+
+      if (s.z < b.z - 22 || b.stateTimer <= 0) {
+        b.state = "stunned";
+        b.stateTimer = 3.2;
+        if (s.z < b.z - 20 && ridingActive) {
+          s.bearsEvaded += 1;
+          awardPoints(s, 450, true);
+          setBanner(s, "🐻 BEAR OUTRUN! +450", "boost", 1.35);
+        }
+      }
+    }
+
+    b.y = sampleMountainHeight(b.x, b.z, config, world.kickers);
+
+    if (ridingActive && dist < 2.25 * b.scale && s.airHeightM < 1.9) {
+      if (s.immunityTimer > 0) {
+        b.state = "stunned";
+        b.stateTimer = 4.0;
+        s.bearsEvaded += 1;
+        awardPoints(s, 650, false);
+        spawnBurst(ctx, b.x, b.y + 1.2, b.z, "#38bdf8", 1.4);
+        setBanner(s, "🛡️ FROST SHIELD REPELLED THE BEAR! +650", "power", 1.6);
+      } else {
+        b.state = "stunned";
+        b.stateTimer = 3.0;
+        triggerWipeout(
+          s,
+          ctx,
+          "bear",
+          difficulty,
+          "🐻 BEAR SWIPED YOU! BOOST FAST OR SNOWBALL IT [F]!",
+        );
+      }
+    }
+  }
+
+  s.bearThreat = maxBearThreat;
+  s.nearestBearDistM = nearestBear;
+}

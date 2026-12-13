@@ -1,0 +1,503 @@
+import type {
+  BearAgent,
+  JerryAgent,
+  JerryArchetype,
+  KickerRamp,
+  MountainConfig,
+  ParkRail,
+  RacingGate,
+  SnowballPickup,
+  TreeObstacle,
+} from "./types";
+
+export const RUN_START_Z = 0;
+export const RUN_END_Z = -1100;
+export const RUN_LENGTH = 1100;
+export const TRAIL_HALF_WIDTH = 48;
+export const LIFT_X = 24;
+export const SUMMIT_LIFT_Z = 24;
+export const BASE_LIFT_Z = -1134;
+export const LIFT_CORRAL_HALF_WIDTH = 10.5;
+
+export interface TerrainSample {
+  height: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  slopeDeg: number;
+  rollerCompression: number;
+  powderMask: number;
+  kickerSlopeBoost: number;
+}
+
+export interface MountainWorld {
+  seed: number;
+  trees: TreeObstacle[];
+  kickers: KickerRamp[];
+  gates: RacingGate[];
+  rails: ParkRail[];
+  jerrys: JerryAgent[];
+  bears: BearAgent[];
+  pickups: SnowballPickup[];
+  summitElevationM: number;
+  baseElevationM: number;
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Natural meandering centerline of the groomed main run
+ */
+export function getTrailCenterX(z: number): number {
+  const summitBlend = smoothstep(-75, 16, z);
+  const baseBlend = smoothstep(-980, -1125, z);
+  const meander =
+    Math.sin(z * 0.0085) * 11.5 +
+    Math.sin(z * 0.019 + 1.3) * 4.5;
+  return meander * (1 - summitBlend) * (1 - baseBlend) + LIFT_X * (summitBlend * 0.72 + baseBlend * 0.96);
+}
+
+/**
+ * Sculpted Big-Air Park Kickers & Side Hits down the mountain
+ */
+export function generateKickers(): KickerRamp[] {
+  const zSpots = [-95, -240, -405, -525, -645, -795, -945];
+  return zSpots.map((z, idx) => {
+    const center = getTrailCenterX(z);
+    const side = idx % 2 === 0 ? -1 : 1;
+    const x = Math.max(-30, Math.min(14, center + side * (7.5 + (idx % 3) * 3.0)));
+    return {
+      id: idx,
+      x,
+      z,
+      width: 7.4,
+      length: 12.2,
+      height: 2.25 + (idx % 2) * 0.55,
+    };
+  });
+}
+
+const DEFAULT_KICKERS = generateKickers();
+
+function sampleKickerOffset(x: number, z: number, kickers: KickerRamp[]): { dy: number; lip: number } {
+  let maxDy = 0;
+  let maxLip = 0;
+  for (let i = 0; i < kickers.length; i++) {
+    const k = kickers[i];
+    const dz = k.z - z; // 0 at ramp entry (uphill), k.length at ramp lip (downhill)
+    if (dz < -1.5 || dz > k.length + 2.2) continue;
+    const dx = Math.abs(x - k.x);
+    if (dx > k.width * 0.5 + 1.8) continue;
+
+    const lateral = 1 - smoothstep(k.width * 0.34, k.width * 0.5 + 1.4, dx);
+    if (dz >= 0 && dz <= k.length) {
+      const t = dz / k.length;
+      const profile = Math.pow(t, 1.55) * k.height;
+      const dy = profile * lateral;
+      if (dy > maxDy) maxDy = dy;
+      if (t > 0.7) {
+        maxLip = Math.max(maxLip, lateral * ((t - 0.7) / 0.3));
+      }
+    } else if (dz > k.length && dz <= k.length + 2.2) {
+      const falloff = 1 - (dz - k.length) / 2.2;
+      const dy = k.height * falloff * falloff * lateral;
+      if (dy > maxDy) maxDy = dy;
+    }
+  }
+  return { dy: maxDy, lip: maxLip };
+}
+
+/**
+ * Pure analytical mountain height Y at world (x, z).
+ * Downhill is -Z: summit at z = +24 is highest, base plaza at z = -1140 is near Y = 0.
+ */
+export function sampleMountainHeight(
+  x: number,
+  z: number,
+  config: MountainConfig,
+  kickers: KickerRamp[] = DEFAULT_KICKERS,
+): number {
+  const slopeTan = Math.tan((config.slopeDeg * Math.PI) / 180);
+
+  const clampedZ = Math.max(-1180, Math.min(55, z));
+  let baseDrop: number;
+  if (clampedZ > 0) {
+    baseDrop = RUN_LENGTH * slopeTan + clampedZ * 0.065;
+  } else if (clampedZ < RUN_END_Z) {
+    const past = RUN_END_Z - clampedZ;
+    baseDrop = -Math.min(past, 26) * 0.075 + Math.max(0, past - 26) * 0.02;
+  } else {
+    const distFromBase = clampedZ - RUN_END_Z;
+    const midPitch = Math.sin((distFromBase / RUN_LENGTH) * Math.PI * 2.0) * 5.5;
+    baseDrop = distFromBase * slopeTan + midPitch;
+  }
+
+  const runMask = smoothstep(8, -22, clampedZ) * smoothstep(-1118, -1065, clampedZ);
+
+  const rollers =
+    (Math.sin(clampedZ * 0.052) * 1.45 +
+      Math.sin(clampedZ * 0.115 + 0.9) * 0.55) *
+    runMask;
+
+  const centerX = getTrailCenterX(clampedZ);
+  const relX = x - centerX;
+  const absRelX = Math.abs(relX);
+  const softBowl = Math.pow(Math.max(0, absRelX - 18) / 36, 2.0) * 5.8 * runMask;
+  const mountainWalls =
+    Math.pow(Math.max(0, Math.abs(x) - (TRAIL_HALF_WIDTH + 8)) / 30, 1.55) * 9.5;
+
+  const undulation =
+    (Math.sin(x * 0.075 + clampedZ * 0.031) * 0.85 +
+      Math.cos(x * 0.14 - clampedZ * 0.048) * 0.38) *
+    runMask;
+
+  const kicker = sampleKickerOffset(x, clampedZ, kickers);
+
+  return baseDrop + rollers + softBowl + mountainWalls + undulation + kicker.dy;
+}
+
+export function sampleMountain(
+  x: number,
+  z: number,
+  config: MountainConfig,
+  kickers: KickerRamp[] = DEFAULT_KICKERS,
+): TerrainSample {
+  const eps = 0.6;
+  const h = sampleMountainHeight(x, z, config, kickers);
+  const hx = sampleMountainHeight(x + eps, z, config, kickers) - sampleMountainHeight(x - eps, z, config, kickers);
+  const hz = sampleMountainHeight(x, z + eps, config, kickers) - sampleMountainHeight(x, z - eps, config, kickers);
+
+  const dhdx = hx / (2 * eps);
+  const dhdz = hz / (2 * eps);
+  const invLen = 1 / Math.hypot(dhdx, 1, dhdz);
+  const nx = -dhdx * invLen;
+  const ny = invLen;
+  const nz = -dhdz * invLen;
+
+  const slopeRad = Math.acos(Math.max(-1, Math.min(1, ny)));
+  const slopeDeg = (slopeRad * 180) / Math.PI;
+
+  const rollerWave = Math.cos(z * 0.052) * 0.65 + Math.cos(z * 0.115 + 0.9) * 0.35;
+  const rollerCompression = Math.max(0, Math.min(1, 0.5 + rollerWave * 0.5));
+
+  const centerX = getTrailCenterX(z);
+  const distFromCenter = Math.abs(x - centerX);
+  const groomMask = smoothstep(14, 29, distFromCenter);
+  const powderMask = Math.max(
+    0,
+    Math.min(1, config.powderDepth * 0.45 + groomMask * (0.55 + config.powderDepth * 0.45)),
+  );
+
+  const kicker = sampleKickerOffset(x, z, kickers);
+
+  return {
+    height: h,
+    nx,
+    ny,
+    nz,
+    slopeDeg,
+    rollerCompression,
+    powderMask,
+    kickerSlopeBoost: kicker.lip,
+  };
+}
+
+/**
+ * Sample vertical height offset of a rail (rainbow arch vs flat-down tube/box)
+ */
+export function sampleRailSurfaceY(
+  rail: ParkRail,
+  z: number,
+  config: MountainConfig,
+  kickers: KickerRamp[],
+): number {
+  const t = Math.max(0, Math.min(1, (rail.zStart - z) / rail.length));
+  const groundY = sampleMountainHeight(rail.x, z, config, kickers);
+  const arch = rail.style === "rainbow" ? Math.sin(t * Math.PI) * 1.15 : 0;
+  return groundY + rail.heightOffset + arch;
+}
+
+const JERRY_OUTFITS: { suit: string; accent: string }[] = [
+  { suit: "#ec4899", accent: "#facc15" },
+  { suit: "#84cc16", accent: "#06b6d4" },
+  { suit: "#2563eb", accent: "#f97316" },
+  { suit: "#a855f7", accent: "#fde047" },
+  { suit: "#f97316", accent: "#22d3ee" },
+  { suit: "#ef4444", accent: "#f8fafc" },
+];
+
+export function generateMountainWorld(config: MountainConfig, seed = 4207): MountainWorld {
+  const rng = mulberry32(seed);
+  const kickers = generateKickers();
+
+  // ── 1. Giant Slalom Racing Gates (Upper Course + Lower Speed-Check Sprint!) ──
+  const gates: RacingGate[] = [];
+  let gateId = 0;
+  const gateSections = [
+    { startZ: -135, count: 7, spacing: 34, sway: 9.5 },
+    { startZ: -710, count: 7, spacing: 36, sway: 10.5 },
+  ];
+  for (const sec of gateSections) {
+    for (let i = 0; i < sec.count; i++) {
+      const z = sec.startZ - i * sec.spacing;
+      const center = getTrailCenterX(z);
+      const side = i % 2 === 0 ? -1 : 1;
+      const gx = Math.max(-28, Math.min(14, center + side * sec.sway));
+      gates.push({
+        id: gateId,
+        x: gx,
+        z,
+        y: sampleMountainHeight(gx, z, config, kickers),
+        width: 7.4,
+        color: i % 2 === 0 ? "red" : "blue",
+        number: gateId + 1,
+        passed: false,
+        clipped: false,
+      });
+      gateId++;
+    }
+  }
+
+  // ── 2. Terrain Park Rails & Fun-Boxes! ────────────────────────────────────
+  const railSpecs: { z: number; offsetX: number; length: number; style: ParkRail["style"]; color: string }[] = [
+    { z: -72, offsetX: -5, length: 18, style: "box", color: "#38bdf8" },
+    { z: -315, offsetX: 8, length: 20, style: "tube", color: "#facc15" },
+    { z: -455, offsetX: -9, length: 22, style: "rainbow", color: "#ec4899" },
+    { z: -560, offsetX: 6, length: 20, style: "box", color: "#22d3ee" },
+    { z: -618, offsetX: -7, length: 22, style: "tube", color: "#fb923c" },
+    { z: -870, offsetX: -12, length: 21, style: "rainbow", color: "#a855f7" },
+    { z: -992, offsetX: 4, length: 19, style: "box", color: "#34d399" },
+  ];
+
+  const rails: ParkRail[] = railSpecs.map((rs, idx) => {
+    const rx = Math.max(-30, Math.min(14, getTrailCenterX(rs.z) + rs.offsetX));
+    return {
+      id: idx,
+      x: rx,
+      zStart: rs.z,
+      zEnd: rs.z - rs.length,
+      length: rs.length,
+      heightOffset: rs.style === "box" ? 0.68 : 0.85,
+      style: rs.style,
+      color: rs.color,
+      grinded: false,
+    };
+  });
+
+  // ── 3. Alpine Pine Forest (Keep gates, rails, kickers, lift corridor clean!) ──
+  const trees: TreeObstacle[] = [];
+  let treeId = 0;
+
+  const isClearZone = (x: number, z: number): boolean => {
+    if (z > -22) return true;
+    if (z < -1078) return true;
+    if (Math.abs(x - LIFT_X) < 6.8) return true;
+    for (const k of kickers) {
+      if (Math.abs(x - k.x) < k.width * 0.9 + 5 && z <= k.z + 9 && z >= k.z - k.length - 20) {
+        return true;
+      }
+    }
+    for (const g of gates) {
+      if (Math.abs(x - g.x) < g.width * 0.85 + 5.5 && Math.abs(z - g.z) < 11) {
+        return true;
+      }
+    }
+    for (const r of rails) {
+      if (Math.abs(x - r.x) < 6.5 && z <= r.zStart + 10 && z >= r.zEnd - 12) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Dense outer timberline forest
+  for (let z = -10; z >= -1135; z -= 8.5) {
+    for (const side of [-1, 1] as const) {
+      for (let r = 0; r < 3; r++) {
+        const edgeX = side * (TRAIL_HALF_WIDTH - 2 + r * 9.5 + rng() * 6.5);
+        const tz = z + (rng() - 0.5) * 6.5;
+        if (Math.abs(edgeX - LIFT_X) < 6.5) continue;
+        const scale = 0.85 + rng() * 0.72;
+        trees.push({
+          id: treeId++,
+          x: edgeX,
+          z: tz,
+          y: sampleMountainHeight(edgeX, tz, config, kickers),
+          scale,
+          radius: 1.05 * scale,
+          variant: Math.floor(rng() * 3) as 0 | 1 | 2,
+          nearMissed: false,
+        });
+      }
+    }
+  }
+
+  // Interior glade islands
+  const interiorCount = Math.round(135 * config.treeDensity);
+  let attempts = 0;
+  while (trees.length < interiorCount + 680 && attempts < interiorCount * 8) {
+    attempts++;
+    const z = -28 - rng() * 1035;
+    const center = getTrailCenterX(z);
+    const u = rng();
+    let x: number;
+    if (u < 0.66) {
+      const side = rng() < 0.5 ? -1 : 1;
+      x = center + side * (14 + rng() * 30);
+    } else {
+      x = (rng() * 2 - 1) * (TRAIL_HALF_WIDTH - 6);
+    }
+    if (Math.abs(x) > TRAIL_HALF_WIDTH - 4) continue;
+    if (isClearZone(x, z)) continue;
+
+    let tooClose = false;
+    for (let i = Math.max(0, trees.length - 160); i < trees.length; i++) {
+      const t = trees[i];
+      const dx = t.x - x;
+      const dz = t.z - z;
+      if (dx * dx + dz * dz < 33) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (tooClose) continue;
+
+    const scale = 0.78 + rng() * 0.62;
+    trees.push({
+      id: treeId++,
+      x,
+      z,
+      y: sampleMountainHeight(x, z, config, kickers),
+      scale,
+      radius: 0.98 * scale,
+      variant: Math.floor(rng() * 3) as 0 | 1 | 2,
+      nearMissed: false,
+    });
+  }
+
+  // ── 4. Jerrys ─────────────────────────────────────────────────────────────
+  const jerryCount = Math.round(26 * config.jerryDensity);
+  const jerrys: JerryAgent[] = [];
+  const archetypes: JerryArchetype[] = ["pizza_weaver", "sideslip_scraper", "trail_stopper"];
+  for (let i = 0; i < jerryCount; i++) {
+    const t = (i + 0.5) / jerryCount;
+    const z = -48 - t * 995 + (rng() - 0.5) * 18;
+    const center = getTrailCenterX(z);
+    const baseX = Math.max(-30, Math.min(18, center + (rng() - 0.5) * 26));
+    const archetype = archetypes[i % archetypes.length];
+    const outfit = JERRY_OUTFITS[i % JERRY_OUTFITS.length];
+    const swayAmp =
+      archetype === "pizza_weaver"
+        ? 8.5 + rng() * 7.5
+        : archetype === "sideslip_scraper"
+          ? 6.0 + rng() * 6.0
+          : 1.4;
+    const swayFreq =
+      archetype === "pizza_weaver"
+        ? 0.65 + rng() * 0.45
+        : archetype === "sideslip_scraper"
+          ? 0.9 + rng() * 0.55
+          : 0.35;
+    jerrys.push({
+      id: i,
+      archetype,
+      x: baseX,
+      y: sampleMountainHeight(baseX, z, config, kickers),
+      z,
+      vx: 0,
+      vz: archetype === "trail_stopper" ? 0 : -(3.2 + rng() * 2.8),
+      headingRad: 0,
+      baseX,
+      swayAmp,
+      swayFreq,
+      phase: rng() * Math.PI * 2,
+      suitColor: outfit.suit,
+      accentColor: outfit.accent,
+      isBoarder: archetype === "sideslip_scraper" || rng() < 0.35,
+      bonked: false,
+      bonkTimer: 0,
+      bonkVx: 0,
+      bonkVy: 0,
+      bonkVz: 0,
+      nearMissed: false,
+    });
+  }
+
+  // ── 5. Mountain Bears ─────────────────────────────────────────────────────
+  const bearCount = Math.max(4, Math.round(7 * config.bearActivity));
+  const bears: BearAgent[] = [];
+  for (let i = 0; i < bearCount; i++) {
+    const t = (i + 0.65) / bearCount;
+    const z = -115 - t * 910 + (rng() - 0.5) * 28;
+    const center = getTrailCenterX(z);
+    const side: 1 | -1 = i % 2 === 0 ? -1 : 1;
+    const homeX = Math.max(-42, Math.min(40, center + side * (22 + rng() * 11)));
+    const isGrizzly = i % 3 !== 0;
+    bears.push({
+      id: i,
+      x: homeX,
+      y: sampleMountainHeight(homeX, z, config, kickers),
+      z,
+      vx: 0,
+      vz: 0,
+      headingRad: side === -1 ? Math.PI * 0.45 : -Math.PI * 0.45,
+      homeX,
+      homeZ: z,
+      patrolDir: side === -1 ? 1 : -1,
+      state: "patrol",
+      stateTimer: 0,
+      stridePhase: rng() * Math.PI * 2,
+      furColor: isGrizzly ? "#5c3a21" : "#262322",
+      scale: isGrizzly ? 1.18 : 1.0,
+    });
+  }
+
+  // ── 6. Snowball Power-Up Orbs ─────────────────────────────────────────────
+  const pickups: SnowballPickup[] = [];
+  const pickupCount = 16;
+  for (let i = 0; i < pickupCount; i++) {
+    const t = (i + 0.45) / pickupCount;
+    const z = -55 - t * 990;
+    const center = getTrailCenterX(z);
+    const side = i % 2 === 0 ? -1 : 1;
+    const x = Math.max(-34, Math.min(26, center + side * (7 + rng() * 14)));
+    pickups.push({
+      id: i,
+      x,
+      y: sampleMountainHeight(x, z, config, kickers) + 1.15,
+      z,
+      collected: false,
+      spinPhase: rng() * Math.PI * 2,
+    });
+  }
+
+  const summitElevationM = sampleMountainHeight(LIFT_X, 0, config, kickers);
+  const baseElevationM = sampleMountainHeight(LIFT_X, RUN_END_Z, config, kickers);
+
+  return {
+    seed,
+    trees,
+    kickers,
+    gates,
+    rails,
+    jerrys,
+    bears,
+    pickups,
+    summitElevationM,
+    baseElevationM,
+  };
+}

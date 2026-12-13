@@ -1,0 +1,193 @@
+import { useEffect, useRef } from "react";
+import type { SnowSimState } from "../sim/types";
+import type { SnowSimContext } from "../sim/snowPhysics";
+import { BASE_LIFT_Z, LIFT_X, TRAIL_HALF_WIDTH } from "../sim/mountainField";
+
+interface TrailRadarProps {
+  simStateRef: React.MutableRefObject<SnowSimState>;
+  simCtxRef: React.MutableRefObject<SnowSimContext>;
+}
+
+export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    let raf = 0;
+    const draw = () => {
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const ctx2d = canvas.getContext("2d");
+        if (ctx2d) {
+          const w = canvas.width;
+          const h = canvas.height;
+          const s = simStateRef.current;
+          const world = simCtxRef.current.world;
+
+          ctx2d.clearRect(0, 0, w, h);
+
+          // Alpine slate background
+          ctx2d.fillStyle = "rgba(8, 22, 38, 0.92)";
+          ctx2d.fillRect(0, 0, w, h);
+
+          // Map world coords to radar: rider anchored near bottom-center looking downhill (-Z = UP on radar!)
+          const scaleX = (w * 0.44) / TRAIL_HALF_WIDTH;
+          const rangeAhead = 145;
+          const rangeBehind = 25;
+          const scaleZ = h / (rangeAhead + rangeBehind);
+          const riderScreenY = h - rangeBehind * scaleZ;
+
+          const toX = (wx: number) => w * 0.5 + wx * scaleX;
+          const toY = (wz: number) => riderScreenY - (s.z - wz) * scaleZ;
+
+          // Skiable trail corridor
+          ctx2d.fillStyle = "rgba(186, 230, 253, 0.11)";
+          ctx2d.fillRect(
+            toX(-TRAIL_HALF_WIDTH),
+            0,
+            TRAIL_HALF_WIDTH * 2 * scaleX,
+            h,
+          );
+
+          // Chairlift line along LIFT_X
+          ctx2d.strokeStyle = "rgba(56, 189, 248, 0.5)";
+          ctx2d.lineWidth = 1.5;
+          ctx2d.setLineDash([4, 4]);
+          ctx2d.beginPath();
+          ctx2d.moveTo(toX(LIFT_X), 0);
+          ctx2d.lineTo(toX(LIFT_X), h);
+          ctx2d.stroke();
+          ctx2d.setLineDash([]);
+
+          // Base Lift Entrance gate marker when in view!
+          const baseY = toY(BASE_LIFT_Z);
+          if (baseY >= -20 && baseY <= h + 20) {
+            ctx2d.fillStyle = "rgba(16, 185, 129, 0.35)";
+            ctx2d.fillRect(toX(LIFT_X - 10.5), baseY - 5, 21 * scaleX, 10);
+            ctx2d.strokeStyle = "#34d399";
+            ctx2d.lineWidth = 2;
+            ctx2d.strokeRect(toX(LIFT_X - 10.5), baseY - 5, 21 * scaleX, 10);
+          }
+
+          // Trees
+          ctx2d.fillStyle = "rgba(34, 197, 94, 0.42)";
+          for (const t of world.trees) {
+            const dz = s.z - t.z;
+            if (dz < -rangeBehind || dz > rangeAhead) continue;
+            const px = toX(t.x);
+            const py = toY(t.z);
+            ctx2d.beginPath();
+            ctx2d.arc(px, py, 2.0, 0, Math.PI * 2);
+            ctx2d.fill();
+          }
+
+          // Park Rails
+          ctx2d.lineWidth = 2.4;
+          for (const r of world.rails) {
+            const dz = s.z - r.zStart;
+            if (dz < -rangeBehind - 25 || dz > rangeAhead + 25) continue;
+            ctx2d.strokeStyle = r.color;
+            ctx2d.beginPath();
+            ctx2d.moveTo(toX(r.x), toY(r.zStart));
+            ctx2d.lineTo(toX(r.x), toY(r.zEnd));
+            ctx2d.stroke();
+          }
+
+          // Racing Gates
+          ctx2d.lineWidth = 2.0;
+          for (const g of world.gates) {
+            const dz = s.z - g.z;
+            if (dz < -rangeBehind || dz > rangeAhead) continue;
+            ctx2d.strokeStyle = g.passed
+              ? "rgba(52, 211, 153, 0.55)"
+              : g.color === "red"
+                ? "#f43f5e"
+                : "#38bdf8";
+            ctx2d.beginPath();
+            ctx2d.moveTo(toX(g.x - g.width * 0.5), toY(g.z));
+            ctx2d.lineTo(toX(g.x + g.width * 0.5), toY(g.z));
+            ctx2d.stroke();
+          }
+
+          // Snowball Power-Up Orbs
+          ctx2d.fillStyle = "#67e8f9";
+          for (const p of world.pickups) {
+            if (p.collected) continue;
+            const dz = s.z - p.z;
+            if (dz < -rangeBehind || dz > rangeAhead) continue;
+            const px = toX(p.x);
+            const py = toY(p.z);
+            ctx2d.beginPath();
+            ctx2d.moveTo(px, py - 3.5);
+            ctx2d.lineTo(px + 3.5, py);
+            ctx2d.lineTo(px, py + 3.5);
+            ctx2d.lineTo(px - 3.5, py);
+            ctx2d.closePath();
+            ctx2d.fill();
+          }
+
+          // Jerrys
+          ctx2d.fillStyle = "#fb923c";
+          for (const j of world.jerrys) {
+            if (j.bonked) continue;
+            const dz = s.z - j.z;
+            if (dz < -rangeBehind || dz > rangeAhead) continue;
+            ctx2d.beginPath();
+            ctx2d.arc(toX(j.x), toY(j.z), 3.1, 0, Math.PI * 2);
+            ctx2d.fill();
+          }
+
+          // Bears
+          for (const b of world.bears) {
+            const dz = s.z - b.z;
+            if (dz < -rangeBehind || dz > rangeAhead) continue;
+            const bx = toX(b.x);
+            const by = toY(b.z);
+            if (b.state === "charge" || b.state === "alert") {
+              ctx2d.strokeStyle = "rgba(244, 63, 94, 0.7)";
+              ctx2d.lineWidth = 1.5;
+              ctx2d.beginPath();
+              ctx2d.arc(bx, by, 7.5, 0, Math.PI * 2);
+              ctx2d.stroke();
+            }
+            ctx2d.fillStyle = b.state === "stunned" ? "#94a3b8" : "#f43f5e";
+            ctx2d.beginPath();
+            ctx2d.moveTo(bx, by - 4.5);
+            ctx2d.lineTo(bx + 4.2, by + 3.5);
+            ctx2d.lineTo(bx - 4.2, by + 3.5);
+            ctx2d.closePath();
+            ctx2d.fill();
+          }
+
+          // Rider Marker Arrow
+          const rx = toX(s.x);
+          const ry = riderScreenY;
+          ctx2d.save();
+          ctx2d.translate(rx, ry);
+          ctx2d.rotate(s.headingRad);
+          ctx2d.fillStyle = s.immunityTimer > 0 ? "#67e8f9" : "#ffffff";
+          ctx2d.beginPath();
+          ctx2d.moveTo(0, -6.5);
+          ctx2d.lineTo(4.5, 4.8);
+          ctx2d.lineTo(0, 2.2);
+          ctx2d.lineTo(-4.5, 4.8);
+          ctx2d.closePath();
+          ctx2d.fill();
+          ctx2d.restore();
+        }
+      }
+      raf = window.requestAnimationFrame(draw);
+    };
+    raf = window.requestAnimationFrame(draw);
+    return () => window.cancelAnimationFrame(raf);
+  }, [simStateRef, simCtxRef]);
+
+  return (
+    <div className="radar-card">
+      <div className="radar-header">
+        <span>TRAIL RADAR</span>
+        <span className="radar-sub">🐻 Bear · 🟠 Jerry · 💎 Orb</span>
+      </div>
+      <canvas ref={canvasRef} width={164} height={164} className="radar-canvas" />
+    </div>
+  );
+}
