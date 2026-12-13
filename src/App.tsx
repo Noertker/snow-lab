@@ -246,7 +246,7 @@ export function App() {
     } else {
       setLastRunResult({
         playerName: gear.discipline === "ski" ? "Alpine Skier" : "Snowboarder",
-        playerColor: "#38bdf8",
+        playerColor: "#0284c7",
         run: completed,
       });
     }

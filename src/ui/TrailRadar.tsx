@@ -25,8 +25,8 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
 
           ctx2d.clearRect(0, 0, w, h);
 
-          // Alpine slate background
-          ctx2d.fillStyle = "rgba(8, 22, 38, 0.92)";
+          // Bright snowy glacier background
+          ctx2d.fillStyle = "rgba(241, 248, 255, 0.96)";
           ctx2d.fillRect(0, 0, w, h);
 
           // Map world coords to radar: rider anchored near bottom-center looking downhill (-Z = UP on radar!)
@@ -39,8 +39,8 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
           const toX = (wx: number) => w * 0.5 + wx * scaleX;
           const toY = (wz: number) => riderScreenY - (s.z - wz) * scaleZ;
 
-          // Skiable trail corridor
-          ctx2d.fillStyle = "rgba(186, 230, 253, 0.11)";
+          // Skiable groomed snow corridor
+          ctx2d.fillStyle = "rgba(255, 255, 255, 0.92)";
           ctx2d.fillRect(
             toX(-TRAIL_HALF_WIDTH),
             0,
@@ -49,7 +49,7 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
           );
 
           // Chairlift line along LIFT_X
-          ctx2d.strokeStyle = "rgba(56, 189, 248, 0.5)";
+          ctx2d.strokeStyle = "rgba(2, 132, 199, 0.65)";
           ctx2d.lineWidth = 1.5;
           ctx2d.setLineDash([4, 4]);
           ctx2d.beginPath();
@@ -61,15 +61,15 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
           // Base Lift Entrance gate marker when in view!
           const baseY = toY(BASE_LIFT_Z);
           if (baseY >= -20 && baseY <= h + 20) {
-            ctx2d.fillStyle = "rgba(16, 185, 129, 0.35)";
+            ctx2d.fillStyle = "rgba(16, 185, 129, 0.25)";
             ctx2d.fillRect(toX(LIFT_X - 10.5), baseY - 5, 21 * scaleX, 10);
-            ctx2d.strokeStyle = "#34d399";
+            ctx2d.strokeStyle = "#059669";
             ctx2d.lineWidth = 2;
             ctx2d.strokeRect(toX(LIFT_X - 10.5), baseY - 5, 21 * scaleX, 10);
           }
 
           // Trees
-          ctx2d.fillStyle = "rgba(34, 197, 94, 0.42)";
+          ctx2d.fillStyle = "rgba(21, 128, 61, 0.58)";
           for (const t of world.trees) {
             const dz = s.z - t.z;
             if (dz < -rangeBehind || dz > rangeAhead) continue;
@@ -109,7 +109,7 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
           }
 
           // Snowball Power-Up Orbs
-          ctx2d.fillStyle = "#67e8f9";
+          ctx2d.fillStyle = "#0284c7";
           for (const p of world.pickups) {
             if (p.collected) continue;
             const dz = s.z - p.z;
@@ -126,7 +126,7 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
           }
 
           // Jerrys
-          ctx2d.fillStyle = "#fb923c";
+          ctx2d.fillStyle = "#ea580c";
           for (const j of world.jerrys) {
             if (j.bonked) continue;
             const dz = s.z - j.z;
@@ -143,13 +143,13 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
             const bx = toX(b.x);
             const by = toY(b.z);
             if (b.state === "charge" || b.state === "alert") {
-              ctx2d.strokeStyle = "rgba(244, 63, 94, 0.7)";
+              ctx2d.strokeStyle = "rgba(225, 29, 72, 0.78)";
               ctx2d.lineWidth = 1.5;
               ctx2d.beginPath();
               ctx2d.arc(bx, by, 7.5, 0, Math.PI * 2);
               ctx2d.stroke();
             }
-            ctx2d.fillStyle = b.state === "stunned" ? "#94a3b8" : "#f43f5e";
+            ctx2d.fillStyle = b.state === "stunned" ? "#64748b" : "#e11d48";
             ctx2d.beginPath();
             ctx2d.moveTo(bx, by - 4.5);
             ctx2d.lineTo(bx + 4.2, by + 3.5);
@@ -164,7 +164,7 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
           ctx2d.save();
           ctx2d.translate(rx, ry);
           ctx2d.rotate(s.headingRad);
-          ctx2d.fillStyle = s.immunityTimer > 0 ? "#67e8f9" : "#ffffff";
+          ctx2d.fillStyle = s.immunityTimer > 0 ? "#0ea5e9" : "#0c2640";
           ctx2d.beginPath();
           ctx2d.moveTo(0, -6.5);
           ctx2d.lineTo(4.5, 4.8);

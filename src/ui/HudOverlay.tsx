@@ -75,7 +75,7 @@ function BoardSilhouettePreview({ shape, color, accent }: { shape: BoardShapeCon
 
   return (
     <svg viewBox="0 0 120 136" className="board-preview-svg" aria-label="Snowboard outline preview">
-      <path d={pathD} fill={color} stroke="#e2e8f0" strokeWidth="2.2" />
+      <path d={pathD} fill={color} stroke="#0f2942" strokeWidth="2" />
       <line x1="60" y1="16" x2="60" y2="112" stroke={accent} strokeWidth="5" strokeLinecap="round" opacity="0.88" />
       <rect x="47" y="45" width="26" height="8" rx="3" fill="#0f172a" opacity="0.82" transform="rotate(-14 60 49)" />
       <rect x="47" y="83" width="26" height="8" rx="3" fill="#0f172a" opacity="0.82" transform="rotate(10 60 87)" />
