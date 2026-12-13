@@ -51,7 +51,7 @@ export function App() {
   const [mountain, setMountain] = useState<MountainConfig>({ ...MOUNTAIN_PRESETS.bluebird.config });
   const [gear, setGear] = useState<GearConfig>(DEFAULT_GEAR);
   const [rideStyle, setRideStyle] = useState<RideStyle>("big_mtn");
-  const [cameraMode, setCameraMode] = useState<CameraMode>("big_line");
+  const [cameraMode, setCameraMode] = useState<CameraMode>("chase");
   const [difficulty, setDifficulty] = useState<Difficulty>("mid");
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>("high");
   const [panelsOpen, setPanelsOpen] = useState(false);

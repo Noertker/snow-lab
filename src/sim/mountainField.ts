@@ -4,6 +4,7 @@ import type {
   JerryAgent,
   JerryArchetype,
   KickerRamp,
+  MooseAgent,
   MountainConfig,
   ParkRail,
   RacingGate,
@@ -56,6 +57,7 @@ export interface MountainWorld {
   rails: ParkRail[];
   jerrys: JerryAgent[];
   bears: BearAgent[];
+  moose: MooseAgent[];
   pickups: SnowballPickup[];
   summitElevationM: number;
   baseElevationM: number;
@@ -457,7 +459,7 @@ export function generateParkCourse(): {
     };
   });
 
-  // 12 Park Rails, Fun-Boxes & Rainbow Rails placed in clean companion jib lanes & link sections!
+  // 22 Park Rails, Fun-Boxes & Rainbow Rails flowing down dual jib lanes & rhythm link sections!
   const railSpecs: {
     z: number;
     offsetX: number;
@@ -465,18 +467,28 @@ export function generateParkCourse(): {
     style: ParkRail["style"];
     color: string;
   }[] = [
-    { z: -64, offsetX: 10, length: 20, style: "box", color: "#38bdf8" },
-    { z: -124, offsetX: -6, length: 22, style: "tube", color: "#facc15" },
-    { z: -172, offsetX: -11, length: 24, style: "rainbow", color: "#ec4899" },
-    { z: -234, offsetX: 7, length: 22, style: "box", color: "#22d3ee" },
-    { z: -282, offsetX: 10, length: 24, style: "tube", color: "#fb923c" },
-    { z: -344, offsetX: -8, length: 24, style: "rainbow", color: "#a855f7" },
-    { z: -454, offsetX: 6, length: 22, style: "box", color: "#34d399" },
-    { z: -504, offsetX: 11, length: 25, style: "tube", color: "#facc15" },
-    { z: -566, offsetX: -6, length: 24, style: "rainbow", color: "#ec4899" },
-    { z: -678, offsetX: 8, length: 24, style: "box", color: "#38bdf8" },
-    { z: -788, offsetX: -9, length: 24, style: "rainbow", color: "#a855f7" },
-    { z: -900, offsetX: 7, length: 24, style: "tube", color: "#fb923c" },
+    { z: -48, offsetX: 8, length: 20, style: "box", color: "#38bdf8" },
+    { z: -86, offsetX: 11, length: 22, style: "tube", color: "#facc15" },
+    { z: -124, offsetX: -6, length: 22, style: "tube", color: "#fb923c" },
+    { z: -148, offsetX: 10, length: 20, style: "box", color: "#34d399" },
+    { z: -176, offsetX: -12, length: 24, style: "rainbow", color: "#ec4899" },
+    { z: -228, offsetX: 8, length: 22, style: "box", color: "#22d3ee" },
+    { z: -260, offsetX: -10, length: 22, style: "tube", color: "#facc15" },
+    { z: -292, offsetX: 11, length: 24, style: "rainbow", color: "#a855f7" },
+    { z: -344, offsetX: -8, length: 24, style: "rainbow", color: "#ec4899" },
+    { z: -376, offsetX: 9, length: 22, style: "box", color: "#38bdf8" },
+    { z: -414, offsetX: -11, length: 24, style: "tube", color: "#fb923c" },
+    { z: -468, offsetX: 7, length: 22, style: "box", color: "#34d399" },
+    { z: -508, offsetX: 12, length: 25, style: "tube", color: "#facc15" },
+    { z: -544, offsetX: -12, length: 22, style: "box", color: "#22d3ee" },
+    { z: -582, offsetX: 9, length: 24, style: "rainbow", color: "#ec4899" },
+    { z: -630, offsetX: -7, length: 22, style: "tube", color: "#fb923c" },
+    { z: -678, offsetX: 10, length: 24, style: "box", color: "#38bdf8" },
+    { z: -726, offsetX: -10, length: 24, style: "rainbow", color: "#a855f7" },
+    { z: -778, offsetX: 8, length: 22, style: "tube", color: "#facc15" },
+    { z: -832, offsetX: 11, length: 24, style: "box", color: "#34d399" },
+    { z: -886, offsetX: -8, length: 24, style: "rainbow", color: "#ec4899" },
+    { z: -938, offsetX: 10, length: 22, style: "tube", color: "#fb923c" },
   ];
 
   const rails: ParkRail[] = railSpecs.map((rs, idx) => {
@@ -508,9 +520,9 @@ export function generateBigMountainWindLips(): KickerRamp[] {
       id: 100 + idx,
       x,
       z,
-      width: 7.8,
-      length: 10.6,
-      height: 1.3 + (idx % 2) * 0.22,
+      width: 8.6,
+      length: 10.2,
+      height: 2.05 + (idx % 2) * 0.35,
     };
   });
 }
@@ -566,10 +578,15 @@ export function generateMountainWorld(
   if (rideStyle === "arcade") {
     const railSpecs: { z: number; offsetX: number; length: number; style: ParkRail["style"]; color: string }[] = [
       { z: -72, offsetX: -5, length: 18, style: "box", color: "#38bdf8" },
+      { z: -156, offsetX: 9, length: 20, style: "tube", color: "#facc15" },
+      { z: -235, offsetX: -8, length: 20, style: "box", color: "#34d399" },
       { z: -315, offsetX: 8, length: 20, style: "tube", color: "#facc15" },
+      { z: -390, offsetX: 10, length: 22, style: "rainbow", color: "#a855f7" },
       { z: -455, offsetX: -9, length: 22, style: "rainbow", color: "#ec4899" },
       { z: -560, offsetX: 6, length: 20, style: "box", color: "#22d3ee" },
       { z: -618, offsetX: -7, length: 22, style: "tube", color: "#fb923c" },
+      { z: -725, offsetX: 9, length: 20, style: "box", color: "#38bdf8" },
+      { z: -805, offsetX: -9, length: 22, style: "tube", color: "#facc15" },
       { z: -870, offsetX: -12, length: 21, style: "rainbow", color: "#a855f7" },
       { z: -992, offsetX: 4, length: 19, style: "box", color: "#34d399" },
     ];
@@ -835,6 +852,7 @@ export function generateMountainWorld(
       bonkVy: 0,
       bonkVz: 0,
       nearMissed: false,
+      grabbedByBearId: -1,
     });
   }
 
@@ -864,6 +882,34 @@ export function generateMountainWorld(
       stridePhase: rng() * Math.PI * 2,
       furColor: isGrizzly ? "#5c3a21" : "#262322",
       scale: isGrizzly ? 1.18 : 1.0,
+      grabbedJerryId: -1,
+    });
+  }
+
+  // ── 5B. Stubborn Alpine Bull Moose (Steps right into your lane ahead of you!) ──
+  const mooseCount = isPark ? 0 : isBigMountain ? 4 : 6;
+  const moose: MooseAgent[] = [];
+  for (let i = 0; i < mooseCount; i++) {
+    const t = (i + 0.38) / mooseCount;
+    const z = -120 - t * 860 + (rng() - 0.5) * 18;
+    const center = getTrailCenterX(z);
+    const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
+    const homeX = Math.max(-34, Math.min(18, center + side * (11 + rng() * 9)));
+    moose.push({
+      id: i,
+      x: homeX,
+      y: sampleMountainHeight(homeX, z, config, kickers, cliffBands),
+      z,
+      vx: 0,
+      vz: 0,
+      headingRad: side === 1 ? -Math.PI * 0.5 : Math.PI * 0.5,
+      homeX,
+      homeZ: z,
+      state: "graze",
+      stateTimer: 0,
+      stridePhase: rng() * Math.PI * 2,
+      scale: 1.05 + rng() * 0.18,
+      dodged: false,
     });
   }
 
@@ -901,6 +947,7 @@ export function generateMountainWorld(
     rails,
     jerrys,
     bears,
+    moose,
     pickups,
     summitElevationM,
     baseElevationM,

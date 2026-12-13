@@ -469,6 +469,22 @@ function launchSnowball(s: SnowSimState, ctx: SnowSimContext, config: MountainCo
     }
   }
 
+  for (const m of ctx.world.moose) {
+    if (m.state === "stunned") continue;
+    const dx = m.x - s.x;
+    const dz = m.z - s.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1.2 || dist > bestDist) continue;
+    const dot = (dx * fwdX + dz * fwdZ) / dist;
+    if (dot > 0.8) {
+      bestDist = dist;
+      const tFlight = dist / launchSpeed;
+      targetX = m.x + m.vx * tFlight * 0.6;
+      targetY = m.y + 1.5;
+      targetZ = m.z + m.vz * tFlight * 0.6;
+    }
+  }
+
   if (targetX !== null && targetY !== null && targetZ !== null) {
     const dx = targetX - s.x;
     const dy = targetY - (s.y + 1.35);
@@ -1354,9 +1370,9 @@ export function stepSnowPhysics(
       const isSlightlyOff = alignErr < 0.48 && s.speedCheckBlend < 0.35;
       const timedPop = wantPop;
       const popCharge = Math.max(0.35, releaseJumpCharge || s.crouchCharge);
-      // Realistic human knee-extension pop (0 if passive; subtle 0.9..1.8 m/s if releasing SPACE off the lip!)
+      // Realistic human knee-extension pop (0 if passive; crisp 1.1..2.2 m/s if releasing SPACE off the lip!)
       const legPop = timedPop
-        ? (0.9 + popCharge * 0.95) * handling.pumpPopMult * (isSquaredUp ? 1.0 : 0.65)
+        ? (1.1 + popCharge * 1.15) * handling.pumpPopMult * (isSquaredUp ? 1.0 : 0.65)
         : 0;
 
       let launchQuality: SnowSimState["lastLaunchQuality"] = "clean";
@@ -1708,19 +1724,28 @@ function stepWorldEntities(
   const { world, projectiles } = ctx;
   const ridingActive = s.phase === "riding";
 
-  // ── A. Park Rail Engagement (Jump smoothly onto any rail — zero auto-lock from snow, seamless spin handoff!) ──
-  if (ridingActive && !s.onRail && s.railCooldown <= 0) {
+  // ── A. Park Rail Engagement & Solid Rail/Box Collision! ──
+  if (ridingActive && !s.onRail) {
     const riderWorldY = s.y + s.airHeightM;
     for (const r of world.rails) {
-      if (s.z <= r.zStart + 0.9 && s.z >= r.zEnd + 1.5) {
-        const hitHalfW = r.style === "box" ? 0.96 : 0.76;
-        if (Math.abs(s.x - r.x) < hitHalfW) {
-          const railY = sampleRailSurfaceY(r, s.z, config, world.kickers);
-          const heightOverRail = riderWorldY - railY;
-          // Must jump onto the rail (never auto-sucked up from flat snow!) and be cresting/landing onto the top
-          const inRailHeightBand =
-            s.airHeightM >= 0.16 && heightOverRail >= -0.35 && heightOverRail <= 0.65;
-          if (!inRailHeightBand) continue;
+      if (s.z <= r.zStart + 0.9 && s.z >= r.zEnd - 0.3) {
+        const dx = s.x - r.x;
+        const absDx = Math.abs(dx);
+        const topHalfW = r.style === "box" ? 0.96 : 0.76;
+        const solidHalfW = r.style === "box" ? 0.82 : 0.44;
+        if (absDx >= topHalfW) continue;
+
+        const railY = sampleRailSurfaceY(r, clamp(s.z, r.zEnd, r.zStart), config, world.kickers);
+        const heightOverRail = riderWorldY - railY;
+
+        // 1. Cleanly jumped onto the TOP surface of the rail/box!
+        if (
+          s.railCooldown <= 0 &&
+          s.z >= r.zEnd + 1.2 &&
+          s.airHeightM >= 0.16 &&
+          heightOverRail >= -0.35 &&
+          heightOverRail <= 0.65
+        ) {
           if (s.airVy > 2.2 && heightOverRail > 0.1) continue;
 
           // Seamlessly preserve your exact touch-down X position, lateral momentum & mid-air spin angle!
@@ -1739,6 +1764,33 @@ function stepWorldEntities(
           s.activeGrab = "none";
           spawnBurst(ctx, s.x, railY + 0.08, s.z, "#fde047", 0.8);
           setBanner(s, "🛹 ON THE RAIL! ←/→ SPIN · RELEASE [SPACE] POP OFF!", "boost", 1.3);
+          break;
+        }
+
+        // 2. Solid physical collision if skiing on snow (or too low) straight into the rail/box/stanchions!
+        if (s.z <= r.zStart + 0.35 && absDx < solidHalfW && heightOverRail < -0.14) {
+          const pushSide = dx >= 0 ? 1 : -1;
+          s.x = r.x + pushSide * (solidHalfW + 0.28);
+          s.vx = pushSide * Math.max(2.5, Math.abs(s.vx));
+          s.headingRad = clamp(pushSide * 0.38, -0.65, 0.65);
+          spawnBurst(ctx, r.x + pushSide * solidHalfW, railY - 0.15, s.z, "#fde047", 0.9);
+
+          const headOnHit = absDx < solidHalfW * 0.68 && s.speedMs > 8.0;
+          if (headOnHit && s.immunityTimer <= 0) {
+            s.speedMs = Math.min(s.speedMs, 3.2);
+            triggerWipeout(
+              s,
+              ctx,
+              "rock",
+              difficulty,
+              "💥 SLAMMED INTO THE RAIL! RELEASE [SPACE] TO JUMP ONTO IT!",
+            );
+          } else {
+            s.speedMs = Math.max(4.5, s.speedMs * 0.74);
+            if (s.bannerTimer <= 0.2) {
+              setBanner(s, "🛹 BUMPED THE RAIL — JUMP [SPACE] ONTO IT!", "warn", 1.1);
+            }
+          }
           break;
         }
       }
@@ -1861,14 +1913,54 @@ function stepWorldEntities(
         const dx = pr.x - b.x;
         const dz = pr.z - b.z;
         if (dx * dx + dz * dz < 7.8) {
+          const hadJerry = b.grabbedJerryId >= 0;
+          if (hadJerry) {
+            const gj = world.jerrys.find((jr) => jr.id === b.grabbedJerryId);
+            if (gj) {
+              gj.grabbedByBearId = -1;
+              gj.bonked = true;
+              gj.bonkTimer = 2.6;
+              gj.bonkVx = (b.x >= 0 ? -1 : 1) * 7.5;
+              gj.bonkVy = 6.4;
+              gj.bonkVz = -3.5;
+            }
+            b.grabbedJerryId = -1;
+          }
           b.state = "stunned";
           b.stateTimer = 4.5;
           s.bearsEvaded += 1;
           s.immunityTimer = 4.0;
           s.immunityDuration = 4.0;
-          awardPoints(s, 900, false);
+          const pts = hadJerry ? 1100 : 900;
+          awardPoints(s, pts, false);
           spawnBurst(ctx, b.x, b.y + 1.3, b.z, "#bae6fd", 1.7);
-          setBanner(s, "🐻❄️ BEAR SNOWBALLED! +900 · FROST IMMUNITY ACTIVE!", "power", 2.1);
+          setBanner(
+            s,
+            hadJerry
+              ? "🐻🤡❄️ SAVED THE JERRY FROM THE BEAR! +1,100 · FROST SHIELD!"
+              : "🐻❄️ BEAR SNOWBALLED! +900 · FROST IMMUNITY ACTIVE!",
+            "power",
+            2.1,
+          );
+          hitSomething = true;
+          break;
+        }
+      }
+    }
+
+    if (!hitSomething) {
+      for (const m of world.moose) {
+        if (m.state === "stunned") continue;
+        const dx = pr.x - m.x;
+        const dz = pr.z - m.z;
+        if (dx * dx + dz * dz < 8.4) {
+          m.state = "stunned";
+          m.stateTimer = 5.0;
+          s.immunityTimer = 4.0;
+          s.immunityDuration = 4.0;
+          awardPoints(s, 750, false);
+          spawnBurst(ctx, m.x, m.y + 1.6, m.z, "#bae6fd", 1.65);
+          setBanner(s, "🫎❄️ MOOSE SNOWBALLED! +750 · FROST IMMUNITY ACTIVE!", "power", 2.0);
           hitSomething = true;
           break;
         }
@@ -1930,30 +2022,50 @@ function stepWorldEntities(
     }
   }
 
-  // ── E2. Trees ───────────────────────────────────────────────────────────
+  // ── E2. Trees (Solid cone-matched collision — impossible to ski or fly through pine trees!) ──
   if (ridingActive && !s.onRail) {
     for (const t of world.trees) {
-      const dz = Math.abs(t.z - s.z);
-      if (dz > 5.0) continue;
-      const dx = Math.abs(t.x - s.x);
-      if (dx > 5.0) continue;
+      const dz = s.z - t.z;
+      if (Math.abs(dz) > 5.5) continue;
+      const dx = s.x - t.x;
+      if (Math.abs(dx) > 5.5) continue;
       const dist = Math.hypot(dx, dz);
 
-      if (dist < t.radius + 0.42 && s.airHeightM < 2.2) {
-        if (s.immunityTimer > 0) {
-          const pushX = s.x >= t.x ? 1 : -1;
-          s.x = t.x + pushX * (t.radius + 0.7);
-          spawnBurst(ctx, t.x, t.y + 1.2, t.z, "#7dd3fc", 0.8);
-        } else {
-          triggerWipeout(s, ctx, "tree", difficulty, "🌲 YARD SALE! CLIPPED AN ALPINE PINE!");
-          break;
-        }
-      } else if (!t.nearMissed && dist < 3.3 && s.speedMs > 10.5 && s.z < t.z) {
-        t.nearMissed = true;
-        s.treesThreaded += 1;
-        awardPoints(s, 180, true);
-        if (s.bannerTimer <= 0.15) {
-          setBanner(s, "🌲 TREE THREAD! +180", "boost", 1.0);
+      const treeHeight = 7.4 * t.scale;
+      const riderCenterH = s.airHeightM + 0.9;
+      if (riderCenterH < treeHeight) {
+        // Match the actual 3D pine bough cone radius (tapers naturally from wide lower boughs up to crown)
+        const heightFrac = clamp((riderCenterH - 1.1 * t.scale) / (6.3 * t.scale), 0, 1);
+        const visualTreeRadius = Math.max(0.55 * t.scale, 1.85 * t.scale * (1 - heightFrac * 0.68));
+        const hitRadius = visualTreeRadius + 0.34;
+
+        if (dist < hitRadius) {
+          // ALWAYS push the skier cleanly OUTSIDE the solid tree so they never ghost through it!
+          const nx = dist > 0.01 ? dx / dist : s.x >= t.x ? 1 : -1;
+          const nz = dist > 0.01 ? dz / dist : 1;
+          const safeDist = hitRadius + 0.25;
+          s.x = t.x + nx * safeDist;
+          s.z = t.z + nz * safeDist;
+
+          if (s.immunityTimer > 0) {
+            s.speedMs = Math.max(5.5, s.speedMs * 0.82);
+            s.headingRad = clamp(nx * 0.45, -0.8, 0.8);
+            spawnBurst(ctx, t.x, t.y + 1.4, t.z, "#7dd3fc", 0.9);
+          } else {
+            s.speedMs = Math.min(s.speedMs, 2.8);
+            s.vx = nx * 2.4;
+            s.vz = nz * 2.4;
+            s.headingRad = clamp(nx * 0.55, -0.9, 0.9);
+            triggerWipeout(s, ctx, "tree", difficulty, "🌲 YARD SALE! HIT AN ALPINE PINE!");
+            break;
+          }
+        } else if (!t.nearMissed && dist < hitRadius + 1.75 && s.speedMs > 10.5 && s.z < t.z) {
+          t.nearMissed = true;
+          s.treesThreaded += 1;
+          awardPoints(s, 180, true);
+          if (s.bannerTimer <= 0.15) {
+            setBanner(s, "🌲 TREE THREAD! +180", "boost", 1.0);
+          }
         }
       }
     }
@@ -1962,6 +2074,9 @@ function stepWorldEntities(
   // ── F. Jerrys ───────────────────────────────────────────────────────────
   const jerrySpeedScale = difficulty === "pro" ? 1.22 : difficulty === "mid" ? 1.0 : 0.78;
   for (const j of world.jerrys) {
+    // If a bear grabbed this Jerry, the bear carries them off into the woods!
+    if (j.grabbedByBearId >= 0) continue;
+
     if (j.bonked) {
       j.bonkTimer = Math.max(0, j.bonkTimer - dt);
       j.bonkVy -= GRAVITY * 1.4 * dt;
@@ -2089,6 +2204,44 @@ function stepWorldEntities(
       continue;
     }
 
+    if (b.state === "carry_jerry") {
+      // Comedic Bear-Kidnaps-Jerry Sprint! Bear hoists the kicking Jerry and sprints off into the timberline!
+      b.stateTimer -= dt;
+      b.stridePhase += dt * 15.5;
+      const fleeSide = b.homeX >= 0 ? 1 : -1;
+      const fleeTargetX = fleeSide * (TRAIL_HALF_WIDTH + 14);
+      const fdx = fleeTargetX - b.x;
+      const fdz = b.homeZ - b.z;
+      const fLen = Math.max(0.1, Math.hypot(fdx, fdz));
+      b.vx = (fdx / fLen) * 12.8;
+      b.vz = (fdz / fLen) * 4.5;
+      b.x += b.vx * dt;
+      b.z += b.vz * dt;
+      b.headingRad = Math.atan2(b.vx, -b.vz);
+      b.y = sampleMountainHeight(b.x, b.z, config, world.kickers, world.cliffBands);
+
+      const gj = world.jerrys.find((jr) => jr.id === b.grabbedJerryId);
+      if (gj) {
+        // Position the kicking Jerry hoisted right in front of the galloping bear's paws!
+        gj.x = b.x + Math.sin(b.headingRad) * (1.25 * b.scale);
+        gj.z = b.z - Math.cos(b.headingRad) * (1.25 * b.scale);
+        gj.y = b.y + 1.45 * b.scale + Math.abs(Math.sin(b.stridePhase)) * 0.22;
+        gj.headingRad = b.headingRad;
+      }
+
+      if (b.stateTimer <= 0 || Math.abs(b.x) > TRAIL_HALF_WIDTH + 10) {
+        if (gj) {
+          gj.grabbedByBearId = -1;
+          gj.bonked = true;
+          gj.bonkTimer = 0.01; // Carried away into the woods!
+        }
+        b.grabbedJerryId = -1;
+        b.state = "stunned";
+        b.stateTimer = 4.0;
+      }
+      continue;
+    }
+
     if (b.state === "patrol") {
       b.stridePhase += dt * 3.8;
       const patrolOffset = Math.sin(simTime * 0.45 + b.id * 1.9) * 8.5;
@@ -2098,8 +2251,40 @@ function stepWorldEntities(
       b.x += b.vx * dt;
       b.headingRad = b.vx >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
 
+      // Opportunistically spot & sprint to grab a nearby wandering Jerry!
+      let grabbedJerryNow = false;
+      if (world.jerrys.length > 0 && dist < 110) {
+        for (const j of world.jerrys) {
+          if (j.bonked || j.grabbedByBearId >= 0) continue;
+          const jDist = Math.hypot(j.x - b.x, j.z - b.z);
+          if (jDist < 24 && (b.id + j.id) % 2 === 0) {
+            // Lunge toward the Jerry and grab them if close!
+            const jdx = j.x - b.x;
+            const jdz = j.z - b.z;
+            b.vx = (jdx / Math.max(0.1, jDist)) * 12.0;
+            b.vz = (jdz / Math.max(0.1, jDist)) * 12.0;
+            b.x += b.vx * dt;
+            b.z += b.vz * dt;
+            b.headingRad = Math.atan2(b.vx, -b.vz);
+            b.stridePhase += dt * 10;
+            if (jDist < 2.6) {
+              b.state = "carry_jerry";
+              b.stateTimer = 6.5;
+              b.grabbedJerryId = j.id;
+              j.grabbedByBearId = b.id;
+              spawnBurst(ctx, j.x, j.y + 1.1, j.z, "#fef08a", 1.3);
+              if (dist < 85) {
+                setBanner(s, "🐻🤡 A BEAR JUST GRABBED A JERRY AND RAN OFF WITH THEM!!", "power", 2.4);
+              }
+            }
+            grabbedJerryNow = true;
+            break;
+          }
+        }
+      }
+
       // Spot the skier from the trees as they ski into range (give clear reaction window, never blindside!)
-      if (ridingActive && dist < bearAggroDist && s.z <= b.z + 24 && s.z >= b.z - 18) {
+      if (!grabbedJerryNow && ridingActive && dist < bearAggroDist && s.z <= b.z + 24 && s.z >= b.z - 18) {
         b.state = "alert";
         b.stateTimer = 0.78;
         b.y = sampleMountainHeight(b.x, b.z, config, world.kickers, world.cliffBands);
@@ -2139,7 +2324,23 @@ function stepWorldEntities(
       const threat = clamp(1 - dist / 46, 0.25, 1.0);
       maxBearThreat = Math.max(maxBearThreat, threat);
 
-      if (s.z < b.z - 28 || b.stateTimer <= 0) {
+      // If a charging bear bumps right into an oblivious Jerry along the chase, ~50% chance it grabs the Jerry instead!
+      if (world.jerrys.length > 0 && b.id % 2 === 0) {
+        for (const j of world.jerrys) {
+          if (j.bonked || j.grabbedByBearId >= 0) continue;
+          if (Math.hypot(j.x - b.x, j.z - b.z) < 2.8) {
+            b.state = "carry_jerry";
+            b.stateTimer = 6.5;
+            b.grabbedJerryId = j.id;
+            j.grabbedByBearId = b.id;
+            spawnBurst(ctx, j.x, j.y + 1.1, j.z, "#fef08a", 1.35);
+            setBanner(s, "🐻🤡 BEAR GRABBED A JERRY INSTEAD & BOLTED INTO THE WOODS!", "power", 2.4);
+            break;
+          }
+        }
+      }
+
+      if (b.state === "charge" && (s.z < b.z - 28 || b.stateTimer <= 0)) {
         b.state = "stunned";
         b.stateTimer = 3.6;
         if (s.z < b.z - 24 && ridingActive) {
@@ -2177,4 +2378,102 @@ function stepWorldEntities(
 
   s.bearThreat = maxBearThreat;
   s.nearestBearDistM = nearestBear;
+
+  // ── H. Stubborn Alpine Bull Moose (Actively steps laterally RIGHT into your lane ahead of you!) ──
+  const mooseSpeed = difficulty === "pro" ? 8.6 : difficulty === "mid" ? 7.2 : 5.4;
+  for (const m of world.moose) {
+    const dx = s.x - m.x;
+    const dz = s.z - m.z;
+    const dist = Math.hypot(dx, dz);
+
+    if (m.state === "stunned") {
+      m.stateTimer = Math.max(0, m.stateTimer - dt);
+      const fleeSide = m.homeX >= 0 ? 1 : -1;
+      const targetX = clamp(m.homeX + fleeSide * 18, -46, 44);
+      m.vx = (targetX - m.x) * 1.4;
+      m.vz = 0;
+      m.x += m.vx * dt;
+      m.headingRad = m.vx >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      m.stridePhase += dt * 7.5;
+      m.y = sampleMountainHeight(m.x, m.z, config, world.kickers, world.cliffBands);
+      if (m.stateTimer <= 0) m.state = "graze";
+      continue;
+    }
+
+    if (dist > 140) {
+      m.y = sampleMountainHeight(m.x, m.z, config, world.kickers, world.cliffBands);
+      continue;
+    }
+
+    // Rider approaching uphill of the moose (`s.z > m.z`): moose stubbornly trots into your projected X path!
+    if (ridingActive && dz > 5 && dz < 72 && Math.abs(dx) < 34) {
+      if (m.state !== "block") {
+        m.state = "block";
+        m.stateTimer = 5.0;
+        if (s.bannerTimer <= 0.25) {
+          setBanner(s, "🫎 BULL MOOSE STEPPING INTO YOUR LINE! CARVE WIDE OR [F] SNOWBALL!", "warn", 1.7);
+        }
+      }
+      // Predict rider's X position ~0.6s ahead and trot laterally right across their path!
+      const interceptX = clamp(s.x + s.vx * 0.55, -TRAIL_HALF_WIDTH + 4, LIFT_X - 6);
+      const errX = interceptX - m.x;
+      if (Math.abs(errX) > 0.7) {
+        const dir = Math.sign(errX);
+        m.vx += (dir * mooseSpeed - m.vx) * expDamp(4.5, dt);
+        m.stridePhase += dt * 9.5;
+        m.headingRad = dir >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      } else {
+        // Planted stubbornly right in your path facing uphill toward you!
+        m.vx *= Math.max(0, 1 - dt * 6);
+        m.headingRad = Math.PI;
+        m.stridePhase += dt * 2.5;
+      }
+      m.x = clamp(m.x + m.vx * dt, -TRAIL_HALF_WIDTH + 3, LIFT_X - 5);
+    } else {
+      m.state = "graze";
+      const wanderX = m.homeX + Math.sin(simTime * 0.35 + m.id * 2.3) * 5.5;
+      m.vx = (wanderX - m.x) * 0.9;
+      m.x += m.vx * dt;
+      m.stridePhase += dt * 3.0;
+      m.headingRad = m.vx >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    }
+
+    m.y = sampleMountainHeight(m.x, m.z, config, world.kickers, world.cliffBands);
+
+    if (!ridingActive) continue;
+
+    // Solid physical moose collision!
+    const hitRadius = 1.95 * m.scale;
+    if (dist < hitRadius && s.airHeightM < 2.25) {
+      const nx = dist > 0.01 ? dx / dist : 1;
+      const nz = dist > 0.01 ? dz / dist : 1;
+      s.x = m.x + nx * (hitRadius + 0.35);
+      s.z = m.z + nz * (hitRadius + 0.35);
+
+      if (s.immunityTimer > 0) {
+        m.state = "stunned";
+        m.stateTimer = 4.5;
+        awardPoints(s, 550, false);
+        spawnBurst(ctx, m.x, m.y + 1.5, m.z, "#38bdf8", 1.35);
+        setBanner(s, "🛡️ FROST SHIELD BOUNCED THE MOOSE! +550", "power", 1.5);
+      } else {
+        m.state = "stunned";
+        m.stateTimer = 3.2;
+        s.speedMs = Math.min(s.speedMs, 2.5);
+        triggerWipeout(
+          s,
+          ctx,
+          "moose",
+          difficulty,
+          "🫎 ANTLERED BY A BULL MOOSE! CARVE WIDE OR SNOWBALL IT [F]!",
+        );
+      }
+    } else if (!m.dodged && dist < 7.5 && s.z < m.z - 2.0) {
+      m.dodged = true;
+      awardPoints(s, 300, true);
+      if (s.bannerTimer <= 0.15) {
+        setBanner(s, "🫎 MOOSE DODGED! +300", "boost", 1.15);
+      }
+    }
+  }
 }

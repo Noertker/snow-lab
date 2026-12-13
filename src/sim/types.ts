@@ -249,6 +249,7 @@ export interface JerryAgent {
   bonkVy: number;
   bonkVz: number;
   nearMissed: boolean;
+  grabbedByBearId: number; // -1 if free, otherwise carried off by that Bear!
 }
 
 export interface BearAgent {
@@ -262,11 +263,29 @@ export interface BearAgent {
   homeX: number;
   homeZ: number;
   patrolDir: 1 | -1;
-  state: "patrol" | "alert" | "charge" | "stunned";
+  state: "patrol" | "alert" | "charge" | "carry_jerry" | "stunned";
   stateTimer: number;
   stridePhase: number;
   furColor: string;
   scale: number;
+  grabbedJerryId: number; // -1 if not carrying a Jerry
+}
+
+export interface MooseAgent {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  headingRad: number;
+  homeX: number;
+  homeZ: number;
+  state: "graze" | "block" | "stunned";
+  stateTimer: number;
+  stridePhase: number;
+  scale: number;
+  dodged: boolean;
 }
 
 export interface SnowballPickup {
@@ -432,7 +451,7 @@ export interface SnowSimState {
   // Crash / Wipeout
   wipeoutTimer: number;
   wipeoutDuration: number;
-  wipeoutCause: "none" | "tree" | "rock" | "jerry" | "bear" | "gate" | "landing" | "mogul";
+  wipeoutCause: "none" | "tree" | "rock" | "jerry" | "bear" | "moose" | "gate" | "landing" | "mogul";
   crashes: number;
 
   // Technical Line-Finding, Cliff Drops & Couloir Straightlines

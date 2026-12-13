@@ -677,6 +677,10 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
   const bearRefs = useRef<(Group | null)[]>([]);
   const bearBodyRefs = useRef<(Group | null)[]>([]);
   const bearAlertRefs = useRef<(Group | null)[]>([]);
+  const mooseRefs = useRef<(Group | null)[]>([]);
+  const mooseBodyRefs = useRef<(Group | null)[]>([]);
+  const mooseHeadRefs = useRef<(Group | null)[]>([]);
+  const mooseAlertRefs = useRef<(Group | null)[]>([]);
   const pickupRefs = useRef<(Group | null)[]>([]);
   const gateRefs = useRef<(Group | null)[]>([]);
   const projMeshRef = useRef<InstancedMesh>(null);
@@ -719,6 +723,9 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
       if (j.bonked) {
         const spin = (2.6 - j.bonkTimer) * 9.5;
         grp.rotation.set(spin * 0.7, spin, spin * 0.5);
+      } else if (j.grabbedByBearId >= 0) {
+        // Hoisted sideways & kicking wildly while carried off by a Bear!!
+        grp.rotation.set(1.15 + Math.sin(t * 16) * 0.25, -j.headingRad + Math.PI * 0.5, Math.cos(t * 14) * 0.35);
       } else {
         grp.rotation.set(0, -j.headingRad, Math.sin(t * 5 + j.phase) * 0.09);
       }
@@ -726,7 +733,9 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
       const la = jerryLeftArmRefs.current[i];
       const ra = jerryRightArmRefs.current[i];
       if (la && ra) {
-        const flail = Math.sin(t * 7.5 + j.phase) * 0.55;
+        const flailRate = j.grabbedByBearId >= 0 ? 22 : 7.5;
+        const flailAmp = j.grabbedByBearId >= 0 ? 0.95 : 0.55;
+        const flail = Math.sin(t * flailRate + j.phase) * flailAmp;
         la.rotation.z = -1.15 + flail;
         ra.rotation.z = 1.15 - flail;
       }
@@ -746,7 +755,7 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
         if (b.state === "alert") {
           body.rotation.x = -0.68; // Rear up aggressively!
           body.position.y = 1.35 * b.scale;
-        } else if (b.state === "charge") {
+        } else if (b.state === "charge" || b.state === "carry_jerry") {
           body.rotation.x = Math.sin(b.stridePhase) * 0.14;
           body.position.y = (0.95 + Math.abs(Math.sin(b.stridePhase)) * 0.22) * b.scale;
         } else if (b.state === "stunned") {
@@ -765,6 +774,35 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
         alertBadge.visible = b.state === "alert" || b.state === "charge";
         alertBadge.position.y = 2.65 * b.scale + Math.sin(t * 10) * 0.16;
         alertBadge.rotation.y = t * 3.2;
+      }
+    }
+
+    // ── 3B. Update Stubborn Alpine Bull Moose ──
+    for (let i = 0; i < ctx.world.moose.length; i++) {
+      const m = ctx.world.moose[i];
+      const grp = mooseRefs.current[i];
+      if (!grp) continue;
+
+      grp.position.set(m.x, m.y, m.z);
+      grp.rotation.set(0, -m.headingRad, 0);
+
+      const body = mooseBodyRefs.current[i];
+      if (body) {
+        const trotBounce = m.state === "block" ? Math.abs(Math.sin(m.stridePhase)) * 0.16 : 0;
+        body.position.y = (1.42 + trotBounce) * m.scale;
+        body.rotation.z =
+          m.state === "stunned" ? Math.sin(t * 12) * 0.14 : Math.sin(m.stridePhase) * 0.05;
+      }
+      const head = mooseHeadRefs.current[i];
+      if (head) {
+        // Lower antlers aggressively when stepping into your path!
+        head.rotation.x = m.state === "block" ? 0.34 : Math.sin(t * 1.8 + m.id) * 0.08;
+      }
+      const alert = mooseAlertRefs.current[i];
+      if (alert) {
+        alert.visible = m.state === "block";
+        alert.position.y = 3.15 * m.scale + Math.sin(t * 9) * 0.14;
+        alert.rotation.y = t * 2.8;
       }
     }
 
@@ -1109,6 +1147,116 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
                 color="#f43f5e"
                 emissive="#e11d48"
                 emissiveIntensity={2.2}
+              />
+            </mesh>
+          </group>
+        </group>
+      ))}
+
+      {/* ── 4B. STUBBORN ALPINE BULL MOOSE WITH HUGE PALMATE ANTLERS! ── */}
+      {world.moose.map((m, idx) => (
+        <group
+          key={m.id}
+          ref={(el) => {
+            mooseRefs.current[idx] = el;
+          }}
+          position={[m.x, m.y, m.z]}
+        >
+          <group
+            ref={(el) => {
+              mooseBodyRefs.current[idx] = el;
+            }}
+            position={[0, 1.42 * m.scale, 0]}
+            scale={[m.scale, m.scale, m.scale]}
+          >
+            {/* Tall Dark-Chestnut Humped Moose Torso */}
+            <mesh rotation={[Math.PI / 2, 0, 0]}>
+              <capsuleGeometry args={[0.56, 1.45, 6, 10]} />
+              <meshStandardMaterial color="#3b2618" roughness={0.93} />
+            </mesh>
+            {/* Iconic High Shoulder Hump */}
+            <mesh position={[0, 0.34, -0.45]}>
+              <sphereGeometry args={[0.48, 8, 8]} />
+              <meshStandardMaterial color="#2c1b10" roughness={0.94} />
+            </mesh>
+
+            {/* Long Stilt Moose Legs */}
+            {[
+              [-0.36, -0.82, -0.64],
+              [0.36, -0.82, -0.64],
+              [-0.36, -0.82, 0.64],
+              [0.36, -0.82, 0.64],
+            ].map(([lx, ly, lz], lIdx) => (
+              <mesh key={lIdx} position={[lx, ly, lz]}>
+                <capsuleGeometry args={[0.11, 0.96, 4, 7]} />
+                <meshStandardMaterial color="#4a3424" roughness={0.94} />
+              </mesh>
+            ))}
+
+            {/* Articulated Moose Head, Long Snout, Dewlap Bell & Wide Palmate Antlers! */}
+            <group
+              ref={(el) => {
+                mooseHeadRefs.current[idx] = el;
+              }}
+              position={[0, 0.38, -1.08]}
+            >
+              {/* Head & Long Bulbous Snout */}
+              <mesh position={[0, 0.08, -0.18]} rotation={[0.25, 0, 0]}>
+                <capsuleGeometry args={[0.25, 0.56, 5, 8]} />
+                <meshStandardMaterial color="#472f1e" roughness={0.9} />
+              </mesh>
+              {/* Throat Dewlap "Bell" */}
+              <mesh position={[0, -0.22, -0.05]}>
+                <capsuleGeometry args={[0.09, 0.22, 4, 6]} />
+                <meshStandardMaterial color="#2a190e" roughness={0.95} />
+              </mesh>
+              {/* Massive Left & Right Palmate Bull Antlers */}
+              {[-1, 1].map((side) => (
+                <group
+                  key={side}
+                  position={[side * 0.24, 0.36, 0.02]}
+                  rotation={[0.15, side * 0.22, -side * 0.42]}
+                >
+                  {/* Main Antler Beam */}
+                  <mesh position={[side * 0.34, 0.16, 0]} rotation={[0, 0, -side * 0.95]}>
+                    <cylinderGeometry args={[0.05, 0.075, 0.78, 6]} />
+                    <meshStandardMaterial color="#d6c5a9" roughness={0.78} />
+                  </mesh>
+                  {/* Wide Palmate Antler Paddle */}
+                  <mesh position={[side * 0.76, 0.36, -0.05]} rotation={[0.2, side * 0.3, -side * 0.35]}>
+                    <boxGeometry args={[0.68, 0.14, 0.52]} />
+                    <meshStandardMaterial color="#e2d4bc" roughness={0.75} />
+                  </mesh>
+                  {/* Antler Tine Points */}
+                  {[-0.18, 0, 0.18].map((tz, tIdx) => (
+                    <mesh
+                      key={tIdx}
+                      position={[side * 0.95, 0.54, tz]}
+                      rotation={[0, 0, -side * 0.28]}
+                    >
+                      <coneGeometry args={[0.05, 0.36, 5]} />
+                      <meshStandardMaterial color="#ede2ce" roughness={0.72} />
+                    </mesh>
+                  ))}
+                </group>
+              ))}
+            </group>
+          </group>
+
+          {/* Amber Warning Diamond when Moose steps into your line! */}
+          <group
+            ref={(el) => {
+              mooseAlertRefs.current[idx] = el;
+            }}
+            position={[0, 3.15 * m.scale, 0]}
+            visible={false}
+          >
+            <mesh>
+              <octahedronGeometry args={[0.38, 0]} />
+              <meshStandardMaterial
+                color="#f59e0b"
+                emissive="#d97706"
+                emissiveIntensity={2.0}
               />
             </mesh>
           </group>

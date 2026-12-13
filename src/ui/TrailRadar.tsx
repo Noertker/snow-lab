@@ -196,6 +196,23 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
             ctx2d.fill();
           }
 
+          // Stubborn Alpine Moose (dark bronze diamonds stepping into your path!)
+          ctx2d.fillStyle = "#92400e";
+          for (const m of world.moose) {
+            if (m.state === "stunned") continue;
+            const dz = s.z - m.z;
+            if (dz < -rangeBehind || dz > rangeAhead) continue;
+            const px = toX(m.x);
+            const py = toY(m.z);
+            ctx2d.beginPath();
+            ctx2d.moveTo(px, py - 4.2);
+            ctx2d.lineTo(px + 4.2, py);
+            ctx2d.lineTo(px, py + 4.2);
+            ctx2d.lineTo(px - 4.2, py);
+            ctx2d.closePath();
+            ctx2d.fill();
+          }
+
           // Jerrys
           ctx2d.fillStyle = "#ea580c";
           for (const j of world.jerrys) {
