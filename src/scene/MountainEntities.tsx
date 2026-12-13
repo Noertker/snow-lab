@@ -1,7 +1,7 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
-import { Group, InstancedMesh, Matrix4, Quaternion, Vector3 } from "three/webgpu";
-import type { CliffBand, MountainConfig, ParkRail } from "../sim/types";
+import { CanvasTexture, Group, InstancedMesh, Matrix4, Quaternion, Vector3 } from "three/webgpu";
+import type { CliffBand, KickerRamp, MountainConfig, ParkRail } from "../sim/types";
 import { LIFT_X, sampleMountainHeight, sampleRailSurfaceY } from "../sim/mountainField";
 import type { SnowSimContext } from "../sim/snowPhysics";
 
@@ -101,18 +101,208 @@ function ParkRailMesh({
 }
 
 /**
+ * Procedural alpine snow-dye texture for jumps & wind-lips:
+ * Crisp white snow with corduroy grooves, side guide stripes, directional takeoff chevrons,
+ * and a high-contrast FIS-style blue snow-dye lip edge so every jump reads immediately!
+ */
+function createJumpDeckTexture(): CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+
+  // Crisp snow deck base
+  ctx.fillStyle = "#f2f8ff";
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle vertical groomed corduroy tracks
+  ctx.fillStyle = "rgba(147, 197, 253, 0.24)";
+  for (let x = 8; x < 256; x += 12) {
+    ctx.fillRect(x, 0, 4, 256);
+  }
+
+  // Alpine blue-dye side guide lines (left & right ramp edges)
+  ctx.fillStyle = "#0284c7";
+  ctx.fillRect(10, 8, 12, 240);
+  ctx.fillRect(234, 8, 12, 240);
+
+  // Bold takeoff chevrons pointing downhill toward the lip (bottom of texture = downhill lip)
+  ctx.strokeStyle = "#0ea5e9";
+  ctx.lineWidth = 11;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const cy of [62, 126, 188]) {
+    ctx.beginPath();
+    ctx.moveTo(56, cy - 22);
+    ctx.lineTo(128, cy + 16);
+    ctx.lineTo(200, cy - 22);
+    ctx.stroke();
+  }
+
+  // High-contrast dark-blue/amber competition takeoff lip stripe right across the launch edge!
+  ctx.fillStyle = "#0369a1";
+  ctx.fillRect(0, 224, 256, 18);
+  ctx.fillStyle = "#f59e0b";
+  ctx.fillRect(0, 242, 256, 14);
+
+  const tex = new CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Procedural backcountry cornice drop-lip texture:
+ * Wind-scoured snow ripples + crisp amber/cyan cornice takeoff strip marking the exact cliff launch lip!
+ */
+function createCliffLipTexture(): CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.fillStyle = "#f7fbff";
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Wind-drifted snow sastrugi texture lines
+  ctx.strokeStyle = "rgba(125, 175, 218, 0.42)";
+  ctx.lineWidth = 6;
+  for (let y = 18; y < 210; y += 22) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.bezierCurveTo(85, y - 10, 170, y + 10, 256, y);
+    ctx.stroke();
+  }
+
+  // Clean carved ski lead-in tracks guiding your eye straight to the cornice drop lip!
+  ctx.strokeStyle = "rgba(14, 165, 233, 0.55)";
+  ctx.lineWidth = 8;
+  for (const tx of [92, 118, 138, 164]) {
+    ctx.beginPath();
+    ctx.moveTo(tx, 6);
+    ctx.lineTo(tx, 226);
+    ctx.stroke();
+  }
+
+  // Crisp glowing amber/orange cornice lip warning edge right at the cliff drop-off!
+  ctx.fillStyle = "#f59e0b";
+  ctx.fillRect(0, 222, 256, 20);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 242, 256, 14);
+
+  const tex = new CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function TexturedJumpRampMesh({
+  kicker,
+  config,
+  simCtxRef,
+  jumpTex,
+}: {
+  kicker: KickerRamp;
+  config: MountainConfig;
+  simCtxRef: React.MutableRefObject<SnowSimContext>;
+  jumpTex: CanvasTexture;
+}) {
+  const ramp = useMemo(() => {
+    const kickers = simCtxRef.current.world.kickers;
+    const cliffBands = simCtxRef.current.world.cliffBands;
+    const zTop = kicker.z;
+    const zLip = kicker.z - kicker.length;
+    const yTop = sampleMountainHeight(kicker.x, zTop, config, kickers, cliffBands);
+    const yLip = sampleMountainHeight(kicker.x, zLip, config, kickers, cliffBands);
+    const dy = yLip - yTop;
+    const dz = zLip - zTop; // negative
+    const len = Math.hypot(dz, dy);
+    const pitch = Math.atan2(dy, -dz);
+    return {
+      midY: (yTop + yLip) * 0.5 + 0.14,
+      midZ: (zTop + zLip) * 0.5,
+      len,
+      pitch,
+      yLip,
+      zLip,
+    };
+  }, [kicker, config, simCtxRef]);
+
+  return (
+    <group>
+      {/* Textured Snow Jump Takeoff Pad (Blue-dye chevrons + amber takeoff lip!) */}
+      <mesh
+        position={[kicker.x, ramp.midY, ramp.midZ]}
+        rotation={[-Math.PI / 2 + ramp.pitch, 0, 0]}
+      >
+        <planeGeometry args={[kicker.width * 0.94, ramp.len]} />
+        <meshStandardMaterial map={jumpTex} roughness={0.72} />
+      </mesh>
+      {/* Twin Alpine Takeoff Lip Marker Wands */}
+      {[-1, 1].map((side) => (
+        <group
+          key={side}
+          position={[kicker.x + side * (kicker.width * 0.5 + 0.2), ramp.yLip, ramp.zLip]}
+        >
+          <mesh position={[0, 1.0, 0]}>
+            <cylinderGeometry args={[0.055, 0.055, 2.0, 6]} />
+            <meshStandardMaterial color="#f97316" />
+          </mesh>
+          <mesh position={[0, 1.9, 0]}>
+            <boxGeometry args={[0.36, 0.28, 0.06]} />
+            <meshStandardMaterial color="#0ea5e9" emissive="#0284c7" emissiveIntensity={0.6} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+/**
  * Multi-layered, craggy 3D Alpine Granite Cliff Band with exposed rock strata,
- * overhanging snow cornice pillows, talus boulders & a clean open Couloir Chute gap!
+ * overhanging snow cornice pillows, talus boulders, a clearly marked Cliff Drop Cornice Lip,
+ * and a clean open Couloir Chute gap!
  */
 function DetailedCliffBandMesh({
   cb,
   config,
   simCtxRef,
+  cliffLipTex,
 }: {
   cb: CliffBand;
   config: MountainConfig;
   simCtxRef: React.MutableRefObject<SnowSimContext>;
+  cliffLipTex: CanvasTexture;
 }) {
+  const dropPads = useMemo(() => {
+    const kickers = simCtxRef.current.world.kickers;
+    const cliffBands = simCtxRef.current.world.cliffBands;
+    const makePad = (cx: number, w: number) => {
+      const wiggle = Math.sin(cx * 0.11 + cb.id * 2.1) * 2.2;
+      const lipZ = cb.z + wiggle;
+      const entryZ = lipZ + 7.5;
+      const yEntry = sampleMountainHeight(cx, entryZ, config, kickers, cliffBands);
+      const yLip = sampleMountainHeight(cx, lipZ + 0.2, config, kickers, cliffBands);
+      const dy = yLip - yEntry;
+      const dz = lipZ - entryZ;
+      const len = Math.hypot(dz, dy);
+      const pitch = Math.atan2(dy, -dz);
+      return {
+        x: cx,
+        midY: (yEntry + yLip) * 0.5 + 0.16,
+        midZ: (entryZ + lipZ) * 0.5,
+        len,
+        pitch,
+        yLip,
+        lipZ,
+        width: w * 0.88,
+      };
+    };
+    const pads = [makePad(cb.dropZoneX, cb.dropZoneWidth)];
+    if (Math.abs(cb.altDropZoneX - cb.chuteX) > cb.chuteWidth * 0.8 + 4) {
+      pads.push(makePad(cb.altDropZoneX, cb.altDropZoneWidth));
+    }
+    return pads;
+  }, [cb, config, simCtxRef]);
+
   const crags = useMemo(() => {
     const kickers = simCtxRef.current.world.kickers;
     const cliffBands = simCtxRef.current.world.cliffBands;
@@ -139,7 +329,9 @@ function DetailedCliffBandMesh({
       // Keep the narrow Straightline Couloir Chute cleanly carved open for skiing!
       if (Math.abs(x - cb.chuteX) < cb.chuteWidth * 0.52) continue;
 
-      const isDropZone = Math.abs(x - cb.dropZoneX) < cb.dropZoneWidth * 0.46;
+      const isDropZone =
+        Math.abs(x - cb.dropZoneX) < cb.dropZoneWidth * 0.48 ||
+        Math.abs(x - cb.altDropZoneX) < cb.altDropZoneWidth * 0.48;
       const wiggle = Math.sin(x * 0.11 + cb.id * 2.1) * 2.2;
       const lipZ = cb.z + wiggle;
       // Place cliff face slabs tucked right into the vertical drop face (slightly below lipZ!)
@@ -190,6 +382,38 @@ function DetailedCliffBandMesh({
 
   return (
     <group>
+      {/* Clearly Marked Cliff-Drop Cornice Takeoff Lips (2 wide sendable lips per cliff band!) */}
+      {dropPads.map((dropPad, dIdx) => (
+        <group key={`drop-${dIdx}`}>
+          <mesh
+            position={[dropPad.x, dropPad.midY, dropPad.midZ]}
+            rotation={[-Math.PI / 2 + dropPad.pitch, 0, 0]}
+          >
+            <planeGeometry args={[dropPad.width, dropPad.len]} />
+            <meshStandardMaterial map={cliffLipTex} roughness={0.72} />
+          </mesh>
+          <mesh position={[dropPad.x, dropPad.yLip + 0.28, dropPad.lipZ - 0.15]}>
+            <boxGeometry args={[dropPad.width, 0.55, 1.35]} />
+            <meshStandardMaterial color="#ffffff" roughness={0.68} />
+          </mesh>
+          {[-1, 1].map((side) => (
+            <group
+              key={`wand-${side}`}
+              position={[dropPad.x + side * (dropPad.width * 0.5 + 0.25), dropPad.yLip, dropPad.lipZ + 0.2]}
+            >
+              <mesh position={[0, 1.25, 0]}>
+                <cylinderGeometry args={[0.06, 0.06, 2.5, 6]} />
+                <meshStandardMaterial color="#f59e0b" />
+              </mesh>
+              <mesh position={[0, 2.35, 0]}>
+                <boxGeometry args={[0.45, 0.34, 0.08]} />
+                <meshStandardMaterial color="#f59e0b" emissive="#d97706" emissiveIntensity={0.85} />
+              </mesh>
+            </group>
+          ))}
+        </group>
+      ))}
+
       {crags.map((p, idx) => (
         <group key={idx} position={[p.x, p.y, p.z]}>
           {/* Craggy Granite Rock Buttress */}
@@ -224,6 +448,15 @@ function DetailedCliffBandMesh({
 
 export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
   const world = simCtxRef.current.world;
+
+  const jumpTex = useMemo(() => createJumpDeckTexture(), []);
+  const cliffLipTex = useMemo(() => createCliffLipTexture(), []);
+  useEffect(() => {
+    return () => {
+      jumpTex.dispose();
+      cliffLipTex.dispose();
+    };
+  }, [jumpTex, cliffLipTex]);
 
   const jerryRefs = useRef<(Group | null)[]>([]);
   const jerryLeftArmRefs = useRef<(Group | null)[]>([]);
@@ -442,9 +675,26 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
         <ParkRailMesh key={rail.id} rail={rail} config={config} simCtxRef={simCtxRef} />
       ))}
 
-      {/* ── 2B. LAYERED 3D GRANITE CLIFF BANDS (BIG MOUNTAIN & STEEP CHUTES!) ── */}
+      {/* ── 2B. LAYERED 3D GRANITE CLIFF BANDS + CLEAR CORNICE DROP LIPS! ── */}
       {world.cliffBands.map((cb) => (
-        <DetailedCliffBandMesh key={cb.id} cb={cb} config={config} simCtxRef={simCtxRef} />
+        <DetailedCliffBandMesh
+          key={cb.id}
+          cb={cb}
+          config={config}
+          simCtxRef={simCtxRef}
+          cliffLipTex={cliffLipTex}
+        />
+      ))}
+
+      {/* ── 2B-2. TEXTURED SNOW JUMP TAKEOFF RAMPS (WIND-LIPS & PARK KICKERS!) ── */}
+      {world.kickers.map((k) => (
+        <TexturedJumpRampMesh
+          key={k.id}
+          kicker={k}
+          config={config}
+          simCtxRef={simCtxRef}
+          jumpTex={jumpTex}
+        />
       ))}
 
       {/* ── 2C. SCULPTED MULTI-SHARD GRANITE ROCK OUTCROPS & COULOIR WALLS! ── */}

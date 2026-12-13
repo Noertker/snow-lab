@@ -165,11 +165,13 @@ export interface RockChute {
 export interface CliffBand {
   id: number;
   z: number; // cliff cornice lip Z
-  dropHeightM: number; // vertical cliff face drop (4.5 - 9.5m)
+  dropHeightM: number; // vertical cliff face drop (5.0 - 9.5m)
   chuteX: number; // narrow straightline couloir slicing through this cliff band
   chuteWidth: number;
-  dropZoneX: number; // clean cornice launch lip with powder landing below!
+  dropZoneX: number; // primary wide cornice launch lip with powder landing below!
   dropZoneWidth: number;
+  altDropZoneX: number; // secondary jumpable cornice drop lip on the opposite flank!
+  altDropZoneWidth: number;
   dropped: boolean;
 }
 

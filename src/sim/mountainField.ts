@@ -122,25 +122,28 @@ const DEFAULT_KICKERS = generateKickers();
 const EMPTY_CLIFFS: CliffBand[] = [];
 
 /**
- * Generates 6 dramatic Big-Mountain stepped granite cliff bands, each offering:
- *  - A steep narrow straightline snow couloir slicing through the cliff band
- *  - A clean cornice big-cliff drop zone (5.5m - 9.5m vertical drop!) with a powder landing apron below
+ * Generates 8 dramatic Big-Mountain stepped granite cliff bands, each offering:
+ *  - TWO wide jumpable snowy cornice cliff drops (left & right/center flanks!)
+ *  - A steep narrow straightline snow couloir slicing cleanly through the cliff band
  */
 export function generateBigMountainCliffBands(isSteepChutes: boolean): CliffBand[] {
-  const zSpots = [-125, -275, -430, -590, -755, -920];
+  const zSpots = [-95, -215, -340, -470, -605, -740, -875, -1005];
   return zSpots.map((z, idx) => {
     const center = getTrailCenterX(z);
     const chuteSide = idx % 2 === 0 ? 1 : -1;
-    const chuteX = Math.max(-24, Math.min(11, center + chuteSide * (7.5 + (idx % 2) * 3.5)));
-    const dropZoneX = Math.max(-32, Math.min(10, center - chuteSide * (11.5 + (idx % 3) * 2.5)));
+    const chuteX = Math.max(-22, Math.min(10, center + chuteSide * (5.5 + (idx % 2) * 3.0)));
+    const dropZoneX = Math.max(-34, Math.min(12, chuteX - chuteSide * 16.5));
+    const altDropZoneX = Math.max(-36, Math.min(13, chuteX + chuteSide * 14.5));
     return {
       id: idx,
       z,
-      dropHeightM: (isSteepChutes ? 6.8 : 5.8) + (idx % 3) * 1.45,
+      dropHeightM: (isSteepChutes ? 6.6 : 5.6) + (idx % 3) * 1.4,
       chuteX,
-      chuteWidth: isSteepChutes ? 6.4 : 7.8,
+      chuteWidth: isSteepChutes ? 6.8 : 8.2,
       dropZoneX,
-      dropZoneWidth: 12.5,
+      dropZoneWidth: 16.0,
+      altDropZoneX,
+      altDropZoneWidth: 13.5,
       dropped: false,
     };
   });
@@ -173,10 +176,11 @@ function sampleCliffBandsOffset(
     const step = smoothstep(lipZ - rampLen, lipZ, z); // 1 uphill of cliff .. 0 below cliff!
     totalDy += step * cb.dropHeightM;
 
-    // Detect snowy cornice lip right above the vertical drop
+    // Detect snowy cornice lip right above the vertical drop (both primary & secondary drop zones!)
     if (chuteFactor < 0.25 && z <= lipZ + 2.4 && z >= lipZ - 1.6) {
-      const dropMask = 1 - smoothstep(cb.dropZoneWidth * 0.45, cb.dropZoneWidth * 0.85, Math.abs(x - cb.dropZoneX));
-      lipZone = Math.max(lipZone, 0.5 + dropMask * 0.5);
+      const drop1 = 1 - smoothstep(cb.dropZoneWidth * 0.45, cb.dropZoneWidth * 0.85, Math.abs(x - cb.dropZoneX));
+      const drop2 = 1 - smoothstep(cb.altDropZoneWidth * 0.45, cb.altDropZoneWidth * 0.85, Math.abs(x - cb.altDropZoneX));
+      lipZone = Math.max(lipZone, 0.5 + Math.max(drop1, drop2) * 0.5);
     }
   }
   return { dy: totalDy, lipZone, inCouloir };
@@ -412,6 +416,24 @@ const JERRY_OUTFITS: { suit: string; accent: string }[] = [
   { suit: "#ef4444", accent: "#f8fafc" },
 ];
 
+export function generateBigMountainWindLips(): KickerRamp[] {
+  // Natural alpine wind-lip jumps positioned cleanly on open snow aprons between cliff bands!
+  const zSpots = [-195, -352, -512, -675, -838];
+  return zSpots.map((z, idx) => {
+    const center = getTrailCenterX(z);
+    const side = idx % 2 === 0 ? -1 : 1;
+    const x = Math.max(-28, Math.min(8, center + side * (8.0 + (idx % 2) * 3.5)));
+    return {
+      id: 100 + idx,
+      x,
+      z,
+      width: 7.8,
+      length: 9.8,
+      height: 1.55 + (idx % 2) * 0.3,
+    };
+  });
+}
+
 export function generateMountainWorld(
   config: MountainConfig,
   seed = 4207,
@@ -419,7 +441,7 @@ export function generateMountainWorld(
 ): MountainWorld {
   const rng = mulberry32(seed);
   const isBigMountain = rideStyle !== "arcade";
-  const kickers = isBigMountain ? [] : generateKickers();
+  const kickers = isBigMountain ? generateBigMountainWindLips() : generateKickers();
   const cliffBands = isBigMountain ? generateBigMountainCliffBands(rideStyle === "chutes") : [];
 
   // ── 1. Giant Slalom Racing Gates (ARCADE MODE ONLY — skipped on Big Mountain / Steep Chutes!) ──
@@ -486,7 +508,8 @@ export function generateMountainWorld(
   let rockId = 0;
 
   if (isBigMountain) {
-    // Frame EVERY Big-Mountain Cliff Band with towering dark granite couloir walls & cliff-face rock outcrops!
+    // Keep blocking granite collision rocks minimal so you can send cliffs freely without snagging!
+    // Just 1 clean pair of couloir framing spires per cliff band (leaving all cliff drop lips wide open!)
     for (let i = 0; i < cliffBands.length; i++) {
       const cb = cliffBands[i];
       chutes.push({
@@ -498,39 +521,16 @@ export function generateMountainWorld(
         exitChecked: false,
       });
 
-      // Dramatic granite couloir rock walls pinching BOTH sides of the straightline snow chute!
       for (const side of [-1, 1] as const) {
-        for (let step = 0; step < 3; step++) {
-          const rz = 2.8 + rng() * 1.4;
-          const rx = 2.4 + rng() * 1.3;
-          const ry = 3.4 + rng() * 2.6;
-          const bx = cb.chuteX + side * (cb.chuteWidth * 0.5 + rx * 0.85 + step * 0.35);
-          const bz = cb.z - step * 6.8 + (rng() - 0.5) * 1.8;
-          if (Math.abs(bx - LIFT_X) < 5.5) continue;
-          rocks.push({
-            id: rockId++,
-            x: bx,
-            z: bz,
-            y: sampleMountainHeight(bx, bz, config, kickers, cliffBands),
-            rx,
-            ry,
-            rz,
-            rotY: rng() * Math.PI * 2,
-            snowCap: step !== 1,
-          });
-        }
-      }
-
-      // Exposed granite cliff spires jutting out along the cliff band (leaving the Cornice Drop Zone wide open!)
-      for (let bx = -38; bx <= 16; bx += 7.5) {
-        if (Math.abs(bx - cb.chuteX) < cb.chuteWidth * 0.85 + 3.5) continue;
-        if (Math.abs(bx - cb.dropZoneX) < cb.dropZoneWidth * 0.55) continue;
-        if (Math.abs(bx - LIFT_X) < 6.0) continue;
-        if (rng() > 0.72) continue;
-        const rx = 2.6 + rng() * 1.8;
-        const rz = 2.4 + rng() * 1.5;
-        const ry = cb.dropHeightM * 0.55 + rng() * 2.2;
-        const bz = cb.z - 1.5 + (rng() - 0.5) * 2.5;
+        const rx = 2.0 + rng() * 0.8;
+        const rz = 2.4 + rng() * 0.9;
+        const ry = 3.2 + rng() * 1.8;
+        const bx = cb.chuteX + side * (cb.chuteWidth * 0.5 + rx * 0.92);
+        const bz = cb.z - 2.0;
+        if (Math.abs(bx - LIFT_X) < 5.5) continue;
+        // Never block a cliff drop lip!
+        if (Math.abs(bx - cb.dropZoneX) < cb.dropZoneWidth * 0.46) continue;
+        if (Math.abs(bx - cb.altDropZoneX) < cb.altDropZoneWidth * 0.46) continue;
         rocks.push({
           id: rockId++,
           x: bx,
@@ -539,23 +539,6 @@ export function generateMountainWorld(
           rx,
           ry,
           rz,
-          rotY: rng() * Math.PI * 2,
-          snowCap: true,
-        });
-      }
-
-      // Mid-apron granite island boulders between cliff bands to force S-turn line choice!
-      const apronZ = cb.z - 72;
-      if (apronZ > -1040) {
-        const islandX = Math.max(-28, Math.min(10, getTrailCenterX(apronZ) + (i % 2 === 0 ? -5 : 5)));
-        rocks.push({
-          id: rockId++,
-          x: islandX,
-          z: apronZ,
-          y: sampleMountainHeight(islandX, apronZ, config, kickers, cliffBands),
-          rx: 3.0 + rng() * 1.2,
-          ry: 2.8 + rng() * 1.8,
-          rz: 3.2 + rng() * 1.4,
           rotY: rng() * Math.PI * 2,
           snowCap: true,
         });

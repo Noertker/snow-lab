@@ -243,42 +243,43 @@ function SimulationRig({
         s.z - Math.cos(lookYaw) * 24,
       );
     } else if (cameraMode === "big_line") {
-      // ── BIG LINE CAMERA: DOWNHILL LOOKING UP AT THE SKIER ON THE STEEP ALPINE WALL! ──
-      // Matches iconic Freeride World Tour / Gnarshmallow / big-mountain ski photography:
-      // The camera sits downhill & out in the valley looking UP at the towering steep face,
-      // with the chairlift ridge sloping from upper-left to lower-right and the skier carving
-      // down the steep wall, cliff bands & couloirs right toward you! (100% steady, zero motion sickness!)
-      const baseAzimuth = -0.58 + yaw; // downhill (-Z) & valley side (-X) looking UP the steep face!
-      const dist = 36.0;
+      // ── BIG LINE CAMERA: WIDE FRONT-OF-FACE VIEW SHOWING THE STEEP WALL & SLOPE BELOW! ──
+      // Pulled out wide across the valley looking up-and-across the face so you see the full
+      // cliff band width, drop lips, couloir chutes, and the steep landing slope below the skier!
+      const baseAzimuth = -0.54 + yaw;
+      const dist = 52.0;
       const camX = s.x + Math.sin(baseAzimuth) * dist;
-      const camZ = s.z - Math.cos(baseAzimuth) * dist; // NEGATIVE Z = DOWNHILL of the skier!
+      const camZ = s.z - Math.cos(baseAzimuth) * dist;
       const camGroundY = sampleMountainHeight(camX, camZ, smoothMountain, emptyKickers, cliffBands);
-      // Sit comfortably above the lower snow apron while STILL well below the skier up on the steep face!
-      const camY = Math.max(camGroundY + 7.5, smoothSlopeY - 9.5 + pitch * 10);
+      const lookZ = s.z - 16.0;
+      const lookSnowY = sampleMountainHeight(s.x, lookZ, smoothMountain, emptyKickers, cliffBands);
+      const camY = Math.max(camGroundY + 11.5, lookSnowY + 3.5 + pitch * 12);
 
       desiredPos.set(camX, camY, camZ);
-      // Frame the skier in the upper-middle of the towering steep face, with cliffs & chutes visible below!
+      // Aim slightly downhill of the skier so the skier sits in the upper-middle and the slope below is wide open!
       desiredLook.set(
-        s.x + 2.5,
-        smoothSlopeY - 2.2,
-        s.z - 4.5,
+        s.x + 2.0,
+        (smoothSlopeY + lookSnowY) * 0.5 - 2.0,
+        lookZ,
       );
     } else {
-      // Rock-Steady Straight-Downhill Scenic / Wide Alpine Camera (ZERO heading swing or FOV warping!)
+      // Rock-Steady Straight-Downhill Scenic / Wide Camera — tilted cleanly DOWN the steep slope!
       const isWide = cameraMode === "wide";
-      const backDist = isWide ? 19.5 : 13.8;
-      const camHeight = isWide ? 10.8 : 7.4;
-      const lookAheadZ = isWide ? 24.0 : 18.0;
+      const backDist = isWide ? 22.0 : 15.5;
+      const camHeight = isWide ? 15.5 : 11.4;
+      const lookAheadZ = isWide ? 34.0 : 26.0;
 
       const camX = s.x - Math.sin(yaw) * backDist;
       const camZ = s.z + Math.cos(yaw) * backDist;
       const camGroundY = sampleMountainHeight(camX, camZ, smoothMountain, emptyKickers, cliffBands);
-      const camY = Math.max(camGroundY + 3.2, smoothSlopeY + camHeight + pitch * 8);
+      const camY = Math.max(camGroundY + 4.5, smoothSlopeY + camHeight + pitch * 9);
+      const lookSnowY = sampleMountainHeight(s.x, s.z - lookAheadZ, smoothMountain, emptyKickers, cliffBands);
 
       desiredPos.set(camX, camY, camZ);
+      // Point directly down the steep snow plane so you have full vertical sightline of cliffs & landings below!
       desiredLook.set(
         s.x,
-        smoothSlopeY - (isWide ? 4.4 : 3.2),
+        lookSnowY - (isWide ? 2.5 : 1.8),
         s.z - lookAheadZ,
       );
     }
@@ -312,10 +313,10 @@ function SimulationRig({
         cameraMode === "pov"
           ? 78
           : cameraMode === "wide"
-            ? 60
+            ? 64
             : cameraMode === "big_line"
-              ? 52
-              : 56;
+              ? 64
+              : 60;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov += (targetFov - camera.fov) * expDamp(6.0, dt);
         camera.updateProjectionMatrix();

@@ -355,25 +355,6 @@ export function MountainTerrain({
         </group>
       ))}
 
-      {/* Snow Kicker Lip Warning Pennants */}
-      {world.kickers.map((k) => {
-        const lipZ = k.z - k.length;
-        const leftY = sampleMountainHeight(k.x - k.width * 0.5, lipZ, config, world.kickers);
-        const rightY = sampleMountainHeight(k.x + k.width * 0.5, lipZ, config, world.kickers);
-        return (
-          <group key={k.id}>
-            <mesh position={[k.x - k.width * 0.5, leftY + 0.9, lipZ]}>
-              <cylinderGeometry args={[0.045, 0.045, 1.8, 6]} />
-              <meshStandardMaterial color="#f59e0b" />
-            </mesh>
-            <mesh position={[k.x + k.width * 0.5, rightY + 0.9, lipZ]}>
-              <cylinderGeometry args={[0.045, 0.045, 1.8, 6]} />
-              <meshStandardMaterial color="#f59e0b" />
-            </mesh>
-          </group>
-        );
-      })}
-
       {/* Distant Jagged Alpine Mountain Peaks */}
       {distantPeaks.map((pk, idx) => (
         <group key={idx} position={[pk.x, pk.y, pk.z]}>

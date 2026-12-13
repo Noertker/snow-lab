@@ -89,12 +89,14 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
             ctx2d.lineTo(toX(cb.chuteX + cb.chuteWidth * 0.5), cy);
             ctx2d.stroke();
 
-            // Warm gold Cornice Big-Cliff Drop Zone!
+            // Warm gold Cornice Big-Cliff Drop Zones (both primary & secondary jumpable lips!)
             ctx2d.strokeStyle = "#f59e0b";
             ctx2d.lineWidth = 3.5;
             ctx2d.beginPath();
             ctx2d.moveTo(toX(cb.dropZoneX - cb.dropZoneWidth * 0.45), cy);
             ctx2d.lineTo(toX(cb.dropZoneX + cb.dropZoneWidth * 0.45), cy);
+            ctx2d.moveTo(toX(cb.altDropZoneX - cb.altDropZoneWidth * 0.45), cy);
+            ctx2d.lineTo(toX(cb.altDropZoneX + cb.altDropZoneWidth * 0.45), cy);
             ctx2d.stroke();
           }
 
