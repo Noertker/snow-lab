@@ -3,7 +3,6 @@ import type {
   BoardShapeConfig,
   BoardShapePresetId,
   BoardTailShape,
-  CameraMode,
   Difficulty,
   Discipline,
   GearConfig,
@@ -30,8 +29,6 @@ interface HudOverlayProps {
   setGear: React.Dispatch<React.SetStateAction<GearConfig>>;
   rideStyle: RideStyle;
   setRideStyle: React.Dispatch<React.SetStateAction<RideStyle>>;
-  cameraMode: CameraMode;
-  setCameraMode: React.Dispatch<React.SetStateAction<CameraMode>>;
   difficulty: Difficulty;
   setDifficulty: React.Dispatch<React.SetStateAction<Difficulty>>;
   graphicsQuality: GraphicsQuality;
@@ -94,8 +91,6 @@ export function HudOverlay({
   setGear,
   rideStyle,
   setRideStyle,
-  cameraMode,
-  setCameraMode,
   difficulty,
   setDifficulty,
   graphicsQuality,
@@ -285,24 +280,6 @@ export function HudOverlay({
                 onClick={() => setGraphicsQuality(q)}
               >
                 {q === "low" ? "Low" : "High"}
-              </button>
-            ))}
-          </div>
-
-          <div className="seg-group" role="group" aria-label="Camera">
-            {(
-              [
-                { id: "chase", label: "Skier" },
-                { id: "big_line", label: "Big Line" },
-              ] as { id: CameraMode; label: string }[]
-            ).map((cam) => (
-              <button
-                key={cam.id}
-                type="button"
-                className={`seg-btn ${cameraMode === cam.id ? "active" : ""}`}
-                onClick={() => setCameraMode(cam.id)}
-              >
-                {cam.label}
               </button>
             ))}
           </div>

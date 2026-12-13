@@ -12,7 +12,7 @@ export type GraphicsQuality = "low" | "high";
 
 export type GameMode = "free" | "comp";
 
-export type GameScreen = "menu" | "ready" | "playing" | "run_summary" | "podium";
+export type GameScreen = "menu" | "ready" | "playing" | "run_summary" | "replay" | "podium";
 
 export type RiderPhase =
   | "lift_unload"
@@ -514,4 +514,41 @@ export interface SnowSimState {
   // Completed run handshake
   lastCompletedRunId: number;
   lastCompletedRun: RunScoreBreakdown | null;
+}
+
+export interface ReplayFrame {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  headingRad: number;
+  edgeLean: number;
+  pitchRad: number;
+  rollRad: number;
+  speedKmh: number;
+  speedCheckBlend: number;
+  speedCheckDir: 1 | -1;
+  isSwitch: boolean;
+  airHeightM: number;
+  airSpinRad: number;
+  airPitchTweak: number;
+  activeGrab: GrabType;
+  onRail: boolean;
+  railTweakYaw: number;
+  crouchDepth: number;
+  pumpPulse: number;
+  mogulAbsorbPose: number;
+  sprayIntensity: number;
+  immunityTimer: number;
+}
+
+export interface HighlightClip {
+  id: number;
+  title: string;
+  subtitle: string;
+  points: number;
+  scoreWeight: number;
+  startTime: number;
+  peakTime: number;
+  endTime: number;
 }

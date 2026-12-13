@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  CameraMode,
   CompPlayer,
   ControlInput,
   Difficulty,
@@ -8,6 +7,7 @@ import type {
   GameScreen,
   GearConfig,
   GraphicsQuality,
+  HighlightClip,
   MountainConfig,
   MountainPresetId,
   RideStyle,
@@ -24,6 +24,7 @@ import {
 import { generateMountainWorld } from "./sim/mountainField";
 import {
   type SnowSimContext,
+  buildHighlightReel,
   createInitialSnowState,
   createSnowSimContext,
 } from "./sim/snowPhysics";
@@ -44,7 +45,6 @@ const DEFAULT_GEAR: GearConfig = {
   skiShape: { ...SKI_SHAPE_PRESETS.all_mountain.config },
 };
 
-const CAMERA_CYCLE: CameraMode[] = ["chase", "big_line"];
 const COMP_STAGES: { rideStyle: RideStyle; presetId: MountainPresetId; label: string }[] = [
   { rideStyle: "park", presetId: "bluebird", label: "🛹 Park" },
   { rideStyle: "big_mtn", presetId: "powder", label: "🏔️ Big Mtn" },
@@ -55,10 +55,17 @@ export function App() {
   const [mountain, setMountain] = useState<MountainConfig>({ ...MOUNTAIN_PRESETS.bluebird.config });
   const [gear, setGear] = useState<GearConfig>(DEFAULT_GEAR);
   const [rideStyle, setRideStyle] = useState<RideStyle>("big_mtn");
-  const [cameraMode, setCameraMode] = useState<CameraMode>("chase");
   const [difficulty, setDifficulty] = useState<Difficulty>("mid");
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>("high");
   const [panelsOpen, setPanelsOpen] = useState(false);
+
+  const [highlightClips, setHighlightClips] = useState<HighlightClip[]>([]);
+  const [replayClipIdx, setReplayClipIdx] = useState(0);
+  const [replayRunEpoch, setReplayRunEpoch] = useState(0);
+  const [replayPaused, setReplayPaused] = useState(false);
+  const [replaySlowMo, setReplaySlowMo] = useState(true);
+  const [replayProgress, setReplayProgress] = useState(0);
+  const [replayInSlowMo, setReplayInSlowMo] = useState(false);
 
   const [gameMode, setGameMode] = useState<GameMode>("free");
   const [screen, setScreen] = useState<GameScreen>("menu");
@@ -255,6 +262,51 @@ export function App() {
     inputRef.current.snowballTriggerCount += 1;
   }, []);
 
+  const handleStartReplay = useCallback(() => {
+    if (highlightClips.length === 0) return;
+    setPanelsOpen(false);
+    setReplayClipIdx(0);
+    setReplayPaused(false);
+    setReplayProgress(0);
+    setReplayInSlowMo(false);
+    setReplayRunEpoch((e) => e + 1);
+    setScreen("replay");
+  }, [highlightClips.length]);
+
+  const handleExitReplay = useCallback(() => {
+    simStateRef.current.phase = "finished";
+    setReplayPaused(false);
+    setScreen("run_summary");
+  }, []);
+
+  const handleSelectReplayClip = useCallback((idx: number) => {
+    setReplayClipIdx(idx);
+    setReplayPaused(false);
+    setReplayProgress(0);
+    setReplayRunEpoch((e) => e + 1);
+  }, []);
+
+  const handlePrevReplayClip = useCallback(() => {
+    if (highlightClips.length === 0) return;
+    setReplayClipIdx((prev) => (prev - 1 + highlightClips.length) % highlightClips.length);
+    setReplayPaused(false);
+    setReplayProgress(0);
+    setReplayRunEpoch((e) => e + 1);
+  }, [highlightClips.length]);
+
+  const handleNextReplayClip = useCallback(() => {
+    if (highlightClips.length === 0) return;
+    setReplayClipIdx((prev) => (prev + 1) % highlightClips.length);
+    setReplayPaused(false);
+    setReplayProgress(0);
+    setReplayRunEpoch((e) => e + 1);
+  }, [highlightClips.length]);
+
+  const handleReplayTick = useCallback((progress01: number, inSlowMo: boolean) => {
+    setReplayProgress(progress01);
+    setReplayInSlowMo(inSlowMo);
+  }, []);
+
   // Detect completed run (Base Lift Caught or Base Lodge Finish)
   useEffect(() => {
     if (screen !== "playing") return;
@@ -263,6 +315,7 @@ export function App() {
     if (!completed) return;
 
     processedRunIdRef.current = hudState.lastCompletedRunId;
+    setHighlightClips(buildHighlightReel(simCtxRef.current));
     if (gameMode === "comp") {
       const activePlayer = players[currentPlayerIdx];
       if (!activePlayer) return;
@@ -307,6 +360,34 @@ export function App() {
       if (screen === "run_summary" && (code === "Enter" || code === "Space") && !e.repeat) {
         e.preventDefault();
         handleAdvanceFromSummary();
+        return;
+      }
+      if (screen === "replay" && !e.repeat) {
+        if (code === "Escape" || code === "Enter") {
+          e.preventDefault();
+          handleExitReplay();
+          return;
+        }
+        if (code === "Space") {
+          e.preventDefault();
+          setReplayPaused((p) => !p);
+          return;
+        }
+        if (code === "ArrowRight") {
+          e.preventDefault();
+          handleNextReplayClip();
+          return;
+        }
+        if (code === "ArrowLeft") {
+          e.preventDefault();
+          handlePrevReplayClip();
+          return;
+        }
+        if (code === "KeyS") {
+          e.preventDefault();
+          setReplaySlowMo((s) => !s);
+          return;
+        }
         return;
       }
       if (code === "Escape" && panelsOpen && !e.repeat) {
@@ -354,10 +435,6 @@ export function App() {
       if (code === "KeyN" && !e.repeat) {
         resetToSummit();
       }
-
-      if (code === "KeyC" && !e.repeat) {
-        setCameraMode((prev) => CAMERA_CYCLE[(CAMERA_CYCLE.indexOf(prev) + 1) % CAMERA_CYCLE.length]);
-      }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
@@ -395,7 +472,16 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [screen, panelsOpen, handleDropInReady, handleAdvanceFromSummary, resetToSummit]);
+  }, [
+    screen,
+    panelsOpen,
+    handleDropInReady,
+    handleAdvanceFromSummary,
+    resetToSummit,
+    handleExitReplay,
+    handleNextReplayClip,
+    handlePrevReplayClip,
+  ]);
 
   const simPaused = screen !== "playing" || panelsOpen;
 
@@ -411,6 +497,10 @@ export function App() {
     }
   }, [simPaused]);
 
+  const replayActive = screen === "replay" && highlightClips.length > 0;
+  const activeReplayClip = replayActive ? (highlightClips[replayClipIdx] ?? highlightClips[0]) : null;
+  const replayClipKey = activeReplayClip ? `${activeReplayClip.id}-${replayClipIdx}-${replayRunEpoch}` : "";
+
   return (
     <div className="app-shell">
       <div className="canvas-layer">
@@ -418,11 +508,18 @@ export function App() {
           mountain={mountain}
           gear={gear}
           rideStyle={rideStyle}
-          cameraMode={cameraMode}
+          cameraMode="chase"
           difficulty={difficulty}
           graphicsQuality={graphicsQuality}
           simPaused={simPaused}
           worldVersion={worldVersion}
+          replayActive={replayActive}
+          replayClip={activeReplayClip}
+          replayClipKey={replayClipKey}
+          replayPaused={replayPaused}
+          replaySlowMo={replaySlowMo}
+          onReplayTick={handleReplayTick}
+          onReplayClipComplete={handleNextReplayClip}
           simTimeRef={simTimeRef}
           simStateRef={simStateRef}
           simCtxRef={simCtxRef}
@@ -431,7 +528,7 @@ export function App() {
         />
       </div>
 
-      {screen !== "menu" && screen !== "podium" && (
+      {screen !== "menu" && screen !== "podium" && screen !== "replay" && (
         <HudOverlay
           mountain={mountain}
           setMountain={setMountain}
@@ -440,8 +537,6 @@ export function App() {
           setGear={setGear}
           rideStyle={rideStyle}
           setRideStyle={setRideStyle}
-          cameraMode={cameraMode}
-          setCameraMode={setCameraMode}
           difficulty={difficulty}
           setDifficulty={setDifficulty}
           graphicsQuality={graphicsQuality}
@@ -478,6 +573,19 @@ export function App() {
         currentPlayerIdx={currentPlayerIdx}
         currentRound={currentRound}
         lastRunResult={lastRunResult}
+        highlightClips={highlightClips}
+        replayClipIdx={replayClipIdx}
+        replayPaused={replayPaused}
+        replaySlowMo={replaySlowMo}
+        replayProgress={replayProgress}
+        replayInSlowMo={replayInSlowMo}
+        onStartReplay={handleStartReplay}
+        onExitReplay={handleExitReplay}
+        onSelectReplayClip={handleSelectReplayClip}
+        onPrevReplayClip={handlePrevReplayClip}
+        onNextReplayClip={handleNextReplayClip}
+        onToggleReplayPause={() => setReplayPaused((p) => !p)}
+        onToggleReplaySlowMo={() => setReplaySlowMo((s) => !s)}
         onStartFreeRide={handleStartFreeRide}
         onStartComp={handleStartComp}
         onDropInReady={handleDropInReady}

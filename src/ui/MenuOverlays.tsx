@@ -7,6 +7,7 @@ import type {
   GameScreen,
   GearConfig,
   GraphicsQuality,
+  HighlightClip,
   MountainPresetId,
   RideStyle,
   RunScoreBreakdown,
@@ -41,6 +42,19 @@ interface MenuOverlaysProps {
   currentPlayerIdx: number;
   currentRound: number;
   lastRunResult: { playerName: string; playerColor: string; run: RunScoreBreakdown } | null;
+  highlightClips: HighlightClip[];
+  replayClipIdx: number;
+  replayPaused: boolean;
+  replaySlowMo: boolean;
+  replayProgress: number;
+  replayInSlowMo: boolean;
+  onStartReplay: () => void;
+  onExitReplay: () => void;
+  onSelectReplayClip: (idx: number) => void;
+  onPrevReplayClip: () => void;
+  onNextReplayClip: () => void;
+  onToggleReplayPause: () => void;
+  onToggleReplaySlowMo: () => void;
   onStartFreeRide: () => void;
   onStartComp: () => void;
   onDropInReady: () => void;
@@ -70,6 +84,19 @@ export function MenuOverlays({
   currentPlayerIdx,
   currentRound,
   lastRunResult,
+  highlightClips,
+  replayClipIdx,
+  replayPaused,
+  replaySlowMo,
+  replayProgress,
+  replayInSlowMo,
+  onStartReplay,
+  onExitReplay,
+  onSelectReplayClip,
+  onPrevReplayClip,
+  onNextReplayClip,
+  onToggleReplayPause,
+  onToggleReplaySlowMo,
   onStartFreeRide,
   onStartComp,
   onDropInReady,
@@ -457,11 +484,96 @@ export function MenuOverlays({
           </div>
 
           <div className="comp-cta-row">
+            {highlightClips.length > 0 && (
+              <button type="button" className="cta-highlight" onClick={onStartReplay}>
+                🎬 Watch Highlights ({highlightClips.length} {highlightClips.length === 1 ? "Clip" : "Clips"})
+              </button>
+            )}
             <button type="button" className="cta-primary" onClick={onAdvanceFromSummary}>
-              {gameMode === "free" ? "🚡 Lap Back to Summit Lift [ENTER]" : "Next Rider / Continue [ENTER]"}
+              {gameMode === "free" ? "Play Again" : "Next Rider"}
             </button>
             <button type="button" className="cta-secondary" onClick={onOpenMenu}>
-              Main Menu
+              Menu
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── 3B. BIG LINE HIGHLIGHT REEL BROADCAST OVERLAY ─────────────────────
+  if (screen === "replay" && highlightClips.length > 0) {
+    const clip = highlightClips[replayClipIdx] ?? highlightClips[0];
+    return (
+      <div className="replay-overlay">
+        {/* Top-Left Broadcast Trick Callout Bug */}
+        <div className="replay-top-card">
+          <div className="replay-top-meta">
+            <span className="replay-rec-dot" />
+            <span className="replay-cam-tag">BIG LINE HIGHLIGHT REEL</span>
+            <span className="replay-clip-num">
+              CLIP {replayClipIdx + 1} / {highlightClips.length}
+            </span>
+            {replayInSlowMo && <span className="replay-slomo-tag">SLO-MO</span>}
+          </div>
+          <div className="replay-title-row">
+            <strong className="replay-trick-title">{clip.title}</strong>
+            {clip.points > 0 && (
+              <span className="replay-pts-pill">+{clip.points.toLocaleString()} PTS</span>
+            )}
+          </div>
+          {clip.subtitle && <div className="replay-subtitle">{clip.subtitle}</div>}
+        </div>
+
+        {/* Bottom Compact Cinema Playback Controls */}
+        <div className="replay-dock">
+          {highlightClips.length > 1 && (
+            <div className="replay-clip-pills">
+              {highlightClips.map((c, idx) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`replay-pill ${idx === replayClipIdx ? "active" : ""}`}
+                  onClick={() => onSelectReplayClip(idx)}
+                >
+                  #{idx + 1} {c.title}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="replay-progress-track">
+            <div
+              className="replay-progress-fill"
+              style={{ width: `${Math.round(replayProgress * 100)}%` }}
+            />
+          </div>
+
+          <div className="replay-controls-row">
+            <div className="replay-transport">
+              <button type="button" className="replay-btn" onClick={onPrevReplayClip} title="Previous Clip (←)">
+                ⏮ Prev
+              </button>
+              <button type="button" className="replay-btn replay-btn-primary" onClick={onToggleReplayPause} title="Pause / Play (SPACE)">
+                {replayPaused ? "▶ Play" : "⏸ Pause"}
+              </button>
+              <button type="button" className="replay-btn" onClick={onNextReplayClip} title="Next Clip (→)">
+                Next ⏭
+              </button>
+              <button
+                type="button"
+                className={`replay-btn ${replaySlowMo ? "replay-btn-active" : ""}`}
+                onClick={onToggleReplaySlowMo}
+                title="Toggle Auto Slow-Motion at Trick Apex (S)"
+              >
+                {replaySlowMo ? "🐢 Auto Slo-Mo" : "⚡ 1× Speed"}
+              </button>
+            </div>
+
+            <span className="replay-orbit-hint">Drag to Orbit</span>
+
+            <button type="button" className="replay-btn replay-btn-exit" onClick={onExitReplay}>
+              ✕ Back to Summary [ESC]
             </button>
           </div>
         </div>

@@ -8,13 +8,18 @@ import type {
   Difficulty,
   GearConfig,
   GraphicsQuality,
+  HighlightClip,
   MountainConfig,
   RideStyle,
   SnowSimState,
 } from "../sim/types";
 import { MOUNTAIN_PRESETS } from "../sim/mountainPresets";
 import { sampleMountainHeight, setActiveTerrainShape } from "../sim/mountainField";
-import { type SnowSimContext, stepSnowPhysics } from "../sim/snowPhysics";
+import {
+  type SnowSimContext,
+  sampleReplayStateInto,
+  stepSnowPhysics,
+} from "../sim/snowPhysics";
 import { SkyDome } from "./SkyDome";
 import { MountainTerrain } from "./MountainTerrain";
 import { SkiLiftSystem } from "./SkiLiftSystem";
@@ -30,6 +35,13 @@ interface SnowSceneProps {
   graphicsQuality: GraphicsQuality;
   simPaused?: boolean;
   worldVersion: number;
+  replayActive?: boolean;
+  replayClip?: HighlightClip | null;
+  replayClipKey?: string;
+  replayPaused?: boolean;
+  replaySlowMo?: boolean;
+  onReplayTick?: (progress01: number, inSlowMo: boolean) => void;
+  onReplayClipComplete?: () => void;
   simTimeRef: React.MutableRefObject<number>;
   simStateRef: React.MutableRefObject<SnowSimState>;
   simCtxRef: React.MutableRefObject<SnowSimContext>;
@@ -149,6 +161,13 @@ function SimulationRig({
   difficulty,
   simPaused = false,
   worldVersion,
+  replayActive = false,
+  replayClip = null,
+  replayClipKey = "",
+  replayPaused = false,
+  replaySlowMo = true,
+  onReplayTick,
+  onReplayClipComplete,
   simTimeRef,
   simStateRef,
   simCtxRef,
@@ -157,6 +176,10 @@ function SimulationRig({
 }: Omit<SnowSceneProps, "graphicsQuality">) {
   const { camera } = useThree();
   const hudAccum = useRef(0);
+  const replayHudAccum = useRef(0);
+  const replayTimeRef = useRef(0);
+  const lastReplayKeyRef = useRef("");
+  const clipCompletedSentRef = useRef(false);
   const desiredPos = useMemo(() => new Vector3(), []);
   const desiredLook = useMemo(() => new Vector3(), []);
   const smoothMountain = useMemo(() => ({ ...mountain, mogulIntensity: 0 }), [mountain]);
@@ -206,21 +229,67 @@ function SimulationRig({
     setActiveTerrainShape(simCtxRef.current.world.terrainShape);
     const dt = Math.min(delta, 0.08);
     let s = simStateRef.current;
+    let snapReplayCamera = false;
+    let replayClipProgress = 0;
 
-    if (!simPaused) {
-      simTimeRef.current += dt;
-      s = stepSnowPhysics(
-        simStateRef.current,
-        inputRef.current,
-        dt,
-        simTimeRef.current,
-        mountain,
-        gear,
-        difficulty,
-        simCtxRef.current,
-        rideStyle,
-        false,
-      );
+    if (replayActive && replayClip && simCtxRef.current.replayFrames.length > 0) {
+      // ── BIG LINE HIGHLIGHT REEL PLAYBACK (LIVE 3D WEBGPU KEYFRAME REPLAY!) ──
+      if (lastReplayKeyRef.current !== replayClipKey) {
+        lastReplayKeyRef.current = replayClipKey;
+        replayTimeRef.current = replayClip.startTime;
+        clipCompletedSentRef.current = false;
+        snapReplayCamera = true;
+        orbitOffset.current.yaw = 0;
+        orbitOffset.current.pitch = 0;
+      }
+
+      const distToPeak = Math.abs(replayTimeRef.current - replayClip.peakTime);
+      const inSlowMoZone = replaySlowMo && distToPeak < 0.78;
+      if (!replayPaused) {
+        // Smooth broadcast slow-motion around the apex of the trick!
+        const slowFactor = replaySlowMo
+          ? distToPeak < 0.55
+            ? 0.42
+            : distToPeak < 1.15
+              ? 0.42 + ((distToPeak - 0.55) / 0.6) * 0.53
+              : 0.95
+          : 1.0;
+        replayTimeRef.current += dt * slowFactor;
+        if (replayTimeRef.current >= replayClip.endTime) {
+          replayTimeRef.current = replayClip.endTime;
+          if (!clipCompletedSentRef.current) {
+            clipCompletedSentRef.current = true;
+            onReplayClipComplete?.();
+          }
+        }
+      }
+
+      sampleReplayStateInto(s, simCtxRef.current.replayFrames, replayTimeRef.current);
+      const span = Math.max(0.2, replayClip.endTime - replayClip.startTime);
+      replayClipProgress = Math.max(0, Math.min(1, (replayTimeRef.current - replayClip.startTime) / span));
+
+      replayHudAccum.current += dt;
+      if (replayHudAccum.current >= 0.055 || snapReplayCamera) {
+        replayHudAccum.current = 0;
+        onReplayTick?.(replayClipProgress, inSlowMoZone);
+      }
+    } else {
+      lastReplayKeyRef.current = "";
+      if (!simPaused) {
+        simTimeRef.current += dt;
+        s = stepSnowPhysics(
+          simStateRef.current,
+          inputRef.current,
+          dt,
+          simTimeRef.current,
+          mountain,
+          gear,
+          difficulty,
+          simCtxRef.current,
+          rideStyle,
+          false,
+        );
+      }
     }
 
     const { yaw, pitch } = orbitOffset.current;
@@ -229,7 +298,20 @@ function SimulationRig({
     const cliffBands = simCtxRef.current.world.cliffBands;
     const smoothSlopeY = sampleMountainHeight(s.x, s.z, smoothMountain, emptyKickers, cliffBands);
 
-    if (s.phase === "lift_load") {
+    if (replayActive && replayClip) {
+      // ── CINEMATIC BIG LINE HIGHLIGHT CAMERA: FRONT-OF-FACE SWEEP SHOWING THE FULL TRICK! ──
+      const sweepAzimuth = -0.58 + (replayClipProgress - 0.5) * 0.26 + yaw;
+      const dist = 34.0;
+      const camX = s.x + Math.sin(sweepAzimuth) * dist;
+      const camZ = s.z - Math.cos(sweepAzimuth) * dist;
+      const camGroundY = sampleMountainHeight(camX, camZ, smoothMountain, emptyKickers, cliffBands);
+      const lookZ = s.z - 4.5;
+      const lookSnowY = sampleMountainHeight(s.x, lookZ, smoothMountain, emptyKickers, cliffBands);
+      const camY = Math.max(camGroundY + 7.5, lookSnowY + 3.2 + pitch * 10);
+
+      desiredPos.set(camX, camY, camZ);
+      desiredLook.set(s.x, riderY + 0.65, s.z - 2.5);
+    } else if (s.phase === "lift_load") {
       // Scenic Base Chairlift boarding & ride-up angle from the open side (clear of terminal & snow!)
       desiredPos.set(s.x - 11.5, riderY + 4.4, s.z + 11.5);
       desiredLook.set(s.x, riderY + 1.4, s.z + 1.5);
@@ -288,7 +370,12 @@ function SimulationRig({
     }
 
     const worldReset = lastWorldVersionRef.current !== worldVersion;
-    if (!initializedCamRef.current || worldReset) {
+    if (snapReplayCamera) {
+      camera.position.copy(desiredPos);
+      currentLook.current.copy(desiredLook);
+      camera.lookAt(currentLook.current);
+      initializedCamRef.current = true;
+    } else if (!initializedCamRef.current || worldReset) {
       lastWorldVersionRef.current = worldVersion;
       // Start behind & high above the summit chairlift looking cleanly DOWN the mountain face!
       camera.position.set(desiredPos.x, desiredPos.y + 24, desiredPos.z + 18);
@@ -323,8 +410,9 @@ function SimulationRig({
 
     // Locked constant FOV (zero speed-warping or boost-zoom pulsing!)
     if ("fov" in camera && typeof camera.fov === "number") {
-      const targetFov =
-        cameraMode === "pov"
+      const targetFov = replayActive
+        ? 56
+        : cameraMode === "pov"
           ? 78
           : cameraMode === "wide"
             ? 64
@@ -436,7 +524,7 @@ function SceneBridge() {
         hideRiderBody={props.cameraMode === "pov"}
       />
 
-      {/* Physics Step + Smooth Chase/Wide/POV Camera Rig (Priority -1) */}
+      {/* Physics Step + Smooth Skier / Big Line Highlight Replay Camera Rig (Priority -1) */}
       <SimulationRig
         mountain={props.mountain}
         gear={props.gear}
@@ -445,6 +533,13 @@ function SceneBridge() {
         difficulty={props.difficulty}
         simPaused={props.simPaused}
         worldVersion={props.worldVersion}
+        replayActive={props.replayActive}
+        replayClip={props.replayClip}
+        replayClipKey={props.replayClipKey}
+        replayPaused={props.replayPaused}
+        replaySlowMo={props.replaySlowMo}
+        onReplayTick={props.onReplayTick}
+        onReplayClipComplete={props.onReplayClipComplete}
         simTimeRef={props.simTimeRef}
         simStateRef={props.simStateRef}
         simCtxRef={props.simCtxRef}

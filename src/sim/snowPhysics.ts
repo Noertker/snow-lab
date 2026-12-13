@@ -4,7 +4,9 @@ import type {
   Discipline,
   GearConfig,
   GrabType,
+  HighlightClip,
   MountainConfig,
+  ReplayFrame,
   RideStyle,
   RunScoreBreakdown,
   SnowBurstEvent,
@@ -35,6 +37,10 @@ export interface SnowSimContext {
   projectiles: SnowballProjectile[];
   bursts: SnowBurstEvent[];
   nextProjectileId: number;
+  replayFrames: ReplayFrame[];
+  highlightClips: HighlightClip[];
+  lastReplayRecordT: number;
+  nextHighlightId: number;
 }
 
 export interface GearHandlingProfile {
@@ -174,7 +180,191 @@ export function createSnowSimContext(world: MountainWorld): SnowSimContext {
     projectiles: [],
     bursts: [],
     nextProjectileId: 1,
+    replayFrames: [],
+    highlightClips: [],
+    lastReplayRecordT: -1,
+    nextHighlightId: 1,
   };
+}
+
+const MAX_REPLAY_FRAMES = 5400; // ~3 minutes @ 30 Hz
+
+function recordReplayFrame(s: SnowSimState, ctx: SnowSimContext) {
+  if (s.phase !== "riding") return;
+  if (ctx.replayFrames.length >= MAX_REPLAY_FRAMES) return;
+  if (ctx.lastReplayRecordT >= 0 && s.runTimeSec - ctx.lastReplayRecordT < 1 / 30) return;
+  ctx.lastReplayRecordT = s.runTimeSec;
+  ctx.replayFrames.push({
+    t: s.runTimeSec,
+    x: s.x,
+    y: s.y,
+    z: s.z,
+    headingRad: s.headingRad,
+    edgeLean: s.edgeLean,
+    pitchRad: s.pitchRad,
+    rollRad: s.rollRad,
+    speedKmh: s.speedKmh,
+    speedCheckBlend: s.speedCheckBlend,
+    speedCheckDir: s.speedCheckDir,
+    isSwitch: s.isSwitch,
+    airHeightM: s.airHeightM,
+    airSpinRad: s.airSpinRad,
+    airPitchTweak: s.airPitchTweak,
+    activeGrab: s.activeGrab,
+    onRail: s.onRail,
+    railTweakYaw: s.railTweakYaw,
+    crouchDepth: s.crouchDepth,
+    pumpPulse: s.pumpPulse,
+    mogulAbsorbPose: s.mogulAbsorbPose,
+    sprayIntensity: s.sprayIntensity,
+    immunityTimer: s.immunityTimer,
+  });
+}
+
+function recordHighlightCandidate(
+  ctx: SnowSimContext,
+  title: string,
+  subtitle: string,
+  points: number,
+  scoreWeight: number,
+  startTime: number,
+  peakTime: number,
+  endTime: number,
+) {
+  ctx.highlightClips.push({
+    id: ctx.nextHighlightId++,
+    title,
+    subtitle,
+    points,
+    scoreWeight,
+    startTime: Math.max(0.15, startTime),
+    peakTime: Math.max(0.3, peakTime),
+    endTime,
+  });
+}
+
+/**
+ * Selects the top 4 non-overlapping tricks/moments of the run for the Big Line Highlight Reel,
+ * sorted chronologically down the mountain (with a top-speed carve fallback if no tricks were landed).
+ */
+export function buildHighlightReel(ctx: SnowSimContext): HighlightClip[] {
+  const frames = ctx.replayFrames;
+  if (frames.length < 15) return [];
+
+  const minT = frames[0].t;
+  const maxT = frames[frames.length - 1].t;
+  const ranked = [...ctx.highlightClips].sort((a, b) => b.scoreWeight - a.scoreWeight);
+  const picked: HighlightClip[] = [];
+
+  for (const cand of ranked) {
+    if (picked.length >= 4) break;
+    const tooClose = picked.some(
+      (p) =>
+        Math.abs(cand.peakTime - p.peakTime) < 2.6 ||
+        (cand.startTime < p.endTime - 0.6 && cand.endTime > p.startTime + 0.6),
+    );
+    if (tooClose) continue;
+
+    const startTime = clamp(cand.startTime, minT, Math.max(minT, maxT - 1.2));
+    const endTime = clamp(cand.endTime, Math.min(maxT, startTime + 1.4), maxT);
+    const peakTime = clamp(cand.peakTime, startTime + 0.35, Math.max(startTime + 0.35, endTime - 0.35));
+    picked.push({
+      ...cand,
+      startTime,
+      peakTime,
+      endTime,
+    });
+  }
+
+  // Fallback highlight if rider straightlined without trick callouts: pick their fastest carve section!
+  if (picked.length === 0) {
+    let bestFrame = frames[Math.floor(frames.length * 0.5)];
+    for (let i = 0; i < frames.length; i++) {
+      if (frames[i].speedKmh > bestFrame.speedKmh) bestFrame = frames[i];
+    }
+    const peakTime = bestFrame.t;
+    const startTime = clamp(peakTime - 2.0, minT, Math.max(minT, maxT - 2.2));
+    const endTime = clamp(peakTime + 2.0, Math.min(maxT, startTime + 2.2), maxT);
+    picked.push({
+      id: 1,
+      title: `⚡ TOP SPEED LINE`,
+      subtitle: `${Math.round(bestFrame.speedKmh)} KM/H FULL SEND`,
+      points: 0,
+      scoreWeight: 100,
+      startTime,
+      peakTime: clamp(peakTime, startTime + 0.4, Math.max(startTime + 0.4, endTime - 0.4)),
+      endTime,
+    });
+  }
+
+  return picked.sort((a, b) => a.startTime - b.startTime);
+}
+
+function lerpAngle(a: number, b: number, u: number): number {
+  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * u;
+}
+
+/**
+ * Smoothly interpolates recorded 30 Hz telemetry into SnowSimState for live 3D WebGPU Highlight Replay!
+ */
+export function sampleReplayStateInto(
+  s: SnowSimState,
+  frames: ReplayFrame[],
+  t: number,
+): void {
+  if (frames.length === 0) return;
+
+  let lo = 0;
+  let hi = frames.length - 1;
+  if (t <= frames[0].t) {
+    hi = 0;
+  } else if (t >= frames[hi].t) {
+    lo = hi;
+  } else {
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (frames[mid].t <= t) lo = mid;
+      else hi = mid;
+    }
+  }
+
+  const a = frames[lo];
+  const b = frames[hi];
+  const span = b.t - a.t;
+  const u = span > 1e-5 ? clamp((t - a.t) / span, 0, 1) : 0;
+
+  s.phase = "riding";
+  s.x = a.x + (b.x - a.x) * u;
+  s.y = a.y + (b.y - a.y) * u;
+  s.z = a.z + (b.z - a.z) * u;
+  s.headingRad = lerpAngle(a.headingRad, b.headingRad, u);
+  s.edgeLean = a.edgeLean + (b.edgeLean - a.edgeLean) * u;
+  s.pitchRad = a.pitchRad + (b.pitchRad - a.pitchRad) * u;
+  s.rollRad = a.rollRad + (b.rollRad - a.rollRad) * u;
+  s.speedKmh = a.speedKmh + (b.speedKmh - a.speedKmh) * u;
+  s.speedMs = s.speedKmh / 3.6;
+  s.speedCheckBlend = a.speedCheckBlend + (b.speedCheckBlend - a.speedCheckBlend) * u;
+  s.speedCheckDir = u < 0.5 ? a.speedCheckDir : b.speedCheckDir;
+  s.isSwitch = u < 0.5 ? a.isSwitch : b.isSwitch;
+  s.airHeightM = a.airHeightM + (b.airHeightM - a.airHeightM) * u;
+  // Avoid wrapping jump if a landing resets airSpinRad to 0 between frames
+  s.airSpinRad = Math.abs(b.airSpinRad - a.airSpinRad) > 2.2 ? (u < 0.5 ? a.airSpinRad : b.airSpinRad) : a.airSpinRad + (b.airSpinRad - a.airSpinRad) * u;
+  s.airPitchTweak = Math.abs(b.airPitchTweak - a.airPitchTweak) > 2.2 ? (u < 0.5 ? a.airPitchTweak : b.airPitchTweak) : a.airPitchTweak + (b.airPitchTweak - a.airPitchTweak) * u;
+  s.activeGrab = u < 0.5 ? a.activeGrab : b.activeGrab;
+  s.onRail = u < 0.5 ? a.onRail : b.onRail;
+  s.railTweakYaw = Math.abs(b.railTweakYaw - a.railTweakYaw) > 2.2 ? (u < 0.5 ? a.railTweakYaw : b.railTweakYaw) : a.railTweakYaw + (b.railTweakYaw - a.railTweakYaw) * u;
+  s.crouchDepth = a.crouchDepth + (b.crouchDepth - a.crouchDepth) * u;
+  s.pumpPulse = a.pumpPulse + (b.pumpPulse - a.pumpPulse) * u;
+  s.mogulAbsorbPose = a.mogulAbsorbPose + (b.mogulAbsorbPose - a.mogulAbsorbPose) * u;
+  s.sprayIntensity = a.sprayIntensity + (b.sprayIntensity - a.sprayIntensity) * u;
+  s.immunityTimer = a.immunityTimer + (b.immunityTimer - a.immunityTimer) * u;
+  s.polePlantTimer = 0;
+  s.throwAnimTimer = 0;
+  s.wipeoutTimer = 0;
+  s.bumpChatter = 0;
+  s.overSpeedChatter = 0;
 }
 
 export function createInitialSnowState(
@@ -846,6 +1036,19 @@ export function stepSnowPhysics(
         s.railsGrinded += 1;
       }
       spawnBurst(ctx, s.x, s.y + 0.4, s.z, isLog ? "#d6b48c" : rail?.color ?? "#38bdf8", 1.1);
+      if (s.railGrindSec >= 0.42) {
+        const grindLen = s.railGrindSec;
+        recordHighlightCandidate(
+          ctx,
+          isLog ? "🪵 BACKCOUNTRY LOG SLIDE" : "🛹 PARK RAIL SLIDE",
+          `${grindLen.toFixed(1)}s SLIDE · CLEAN EXIT`,
+          finishBonus,
+          finishBonus + (isLog ? 320 : 180) + grindLen * 180,
+          s.runTimeSec - grindLen - 1.25,
+          s.runTimeSec - grindLen * 0.45,
+          s.runTimeSec + 1.25,
+        );
+      }
       setBanner(
         s,
         isLog ? `🪵 CLEAN LOG SLIDE EXIT! +${finishBonus}` : `🛹 CLEAN RAIL EXIT! +${finishBonus}`,
@@ -946,6 +1149,19 @@ export function stepSnowPhysics(
             rail.grinded = true;
             s.railsGrinded += 1;
           }
+          if (s.railGrindSec >= 0.48 && poppedOff) {
+            const grindLen = s.railGrindSec;
+            recordHighlightCandidate(
+              ctx,
+              isLog ? "🪵 LOG SLIDE POP-OUT" : "🛹 RAIL POP-OUT",
+              `${grindLen.toFixed(1)}s GRIND · STYLISH POP`,
+              popBonus,
+              popBonus + (isLog ? 260 : 160) + grindLen * 160,
+              s.runTimeSec - grindLen - 1.2,
+              s.runTimeSec - grindLen * 0.4,
+              s.runTimeSec + 1.35,
+            );
+          }
           setBanner(
             s,
             poppedOff
@@ -967,6 +1183,7 @@ export function stepSnowPhysics(
       s.verticalDropM = Math.max(0, ctx.world.summitElevationM - s.y);
       s.progressPct = clamp((-s.z / RUN_LENGTH) * 100, 0, 100);
       stepWorldEntities(s, dt, simTime, config, difficulty, handling, ctx, steerInput);
+      recordReplayFrame(s, ctx);
       return s;
     }
   }
@@ -1636,6 +1853,38 @@ export function stepSnowPhysics(
             const flipStr = flips360 >= 1 ? (s.airPitchTweak > 0 ? "BACKFLIP " : "FRONTFLIP ") : "";
             const spinStr = spins180 >= 1 ? `${spins180 * 180}° ` : "";
             const grabStr = hasGrab && s.grabNameEarned ? `${s.grabNameEarned} ` : "";
+
+            // Record stomped big tricks & cliff drops for the post-run Big Line Highlight Reel!
+            if (!knuckledShort) {
+              const approxAirSec = clamp(0.75 + Math.sqrt(Math.max(0.5, s.airPeakHeightM)) * 0.65, 0.9, 2.8);
+              const hlTitle = isRealCliffDrop
+                ? `🦅 ${switchPrefix}CLIFF ${flipStr}${spinStr}${grabStr}`.trim()
+                : `${hasGrab ? "✋" : flips360 >= 1 ? "🌀" : "🏔️"} ${switchPrefix}${flipStr}${spinStr}${grabStr || "BIG AIR"}`.trim();
+              const hlSub = [
+                hitSweetSpot ? "🎯 SWEET SPOT" : isRealCliffDrop ? `${verticalCliffDropM.toFixed(1)}m CLIFF DROP` : `${s.airPeakHeightM.toFixed(1)}m AIR`,
+                toSwitchTag ? "LANDED SWITCH" : "",
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              const weight =
+                airPts +
+                (flips360 > 0 ? 520 : 0) +
+                (isRealCliffDrop ? 540 : 0) +
+                (hasGrab ? 280 : 0) +
+                (hitSweetSpot ? 260 : 0) +
+                s.airPeakHeightM * 75;
+              recordHighlightCandidate(
+                ctx,
+                hlTitle,
+                hlSub,
+                airPts,
+                weight,
+                s.runTimeSec - approxAirSec - 1.35,
+                s.runTimeSec - approxAirSec * 0.52,
+                s.runTimeSec + 1.3,
+              );
+            }
+
             setBanner(
               s,
               isRealCliffDrop
@@ -1709,6 +1958,7 @@ export function stepSnowPhysics(
 
       // ── 5. STEP GATES, RAILS, PICKUPS, TREES, JERRYS & BEARS ────────────────
   stepWorldEntities(s, dt, simTime, config, difficulty, handling, ctx, steerInput);
+  recordReplayFrame(s, ctx);
 
   // ── 6. BASE LIFT ENTRANCE / FINISH CHECK ────────────────────────────────
   if (s.z <= BASE_LIFT_Z + 14 && Math.abs(s.x - LIFT_X) <= LIFT_CORRAL_HALF_WIDTH) {
