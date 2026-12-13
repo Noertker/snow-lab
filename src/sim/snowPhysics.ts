@@ -1062,18 +1062,28 @@ export function stepSnowPhysics(
   if (!isAirborne) {
     s.headingRad += s.edgeLean * baseTurnRate * boostCarveBonus * powderFloatPenalty * dt;
     s.headingRad = clamp(s.headingRad, -styleP.maxHeadingRad, styleP.maxHeadingRad);
-    s.airPitchTweak += (0 - s.airPitchTweak) * expDamp(12, dt);
+    // Never unwind a completed flip during the final 0.24m right before touchdown!
+    if (!s.wasAirborne) {
+      s.airPitchTweak += (0 - s.airPitchTweak) * expDamp(12, dt);
+    }
   } else {
-    // Mid-air spins & Gnarshmallow-style Backflips / Frontflips (`↑` frontflip, `↓` backflip on big cliffs!)
+    // Mid-air spins & Gnarshmallow-style Backflips / Frontflips (`↓` pull back = backflip, `↑` tuck forward = frontflip!)
     const spinRate = steerInput * (isSki ? 6.4 : 6.9) * handling.spinAgilityMult;
     s.airSpinRad += spinRate * dt;
     s.airSpinTotalRad += Math.abs(spinRate * dt);
-    const pitchInput = (input.up ? 1 : 0) - (input.down ? 1 : 0);
-    if (s.inCliffDrop || s.airHeightM > 1.8) {
-      // Full continuous backflip / frontflip rotation on big cliff drops!
-      s.airPitchTweak += pitchInput * 5.6 * dt;
-    } else {
-      s.airPitchTweak += (pitchInput * 0.42 - s.airPitchTweak) * expDamp(9, dt);
+
+    // Pull ↓ = positive X rotation (head tilts back = true Backflip), Push ↑ = negative X rotation (head tucks forward = true Frontflip)
+    const flipInput = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+    if (flipInput !== 0) {
+      s.airPitchTweak += flipInput * (7.6 * handling.spinAgilityMult) * dt;
+    } else if (Math.abs(s.airPitchTweak) > 0.15) {
+      // Natural "spot the landing" open-up: once you release ↑/↓ within ~55° of upright (0°/360°/720°),
+      // gently pull skis parallel to the landing slope — NEVER unwind a completed flip back toward 0!
+      const nearestFullTurn = Math.round(s.airPitchTweak / (Math.PI * 2)) * (Math.PI * 2);
+      const errToUpright = nearestFullTurn - s.airPitchTweak;
+      if (Math.abs(errToUpright) < 0.98) {
+        s.airPitchTweak += errToUpright * expDamp(8.5, dt);
+      }
     }
   }
 
@@ -1337,9 +1347,12 @@ export function stepSnowPhysics(
         const pitchMisalignRad = Math.min(mod2Pi, Math.PI * 2 - mod2Pi);
 
         const maxSafeRad =
-          difficulty === "pro" ? 0.5 : difficulty === "mid" ? 0.64 : 0.82;
+          difficulty === "pro" ? 0.55 : difficulty === "mid" ? 0.72 : 0.92;
+        const maxSafePitchRad =
+          difficulty === "pro" ? 0.74 : difficulty === "mid" ? 0.94 : 1.18;
         const landedSideways = yawMisalignRad > maxSafeRad;
-        const landedMidFlip = pitchMisalignRad > (difficulty === "pro" ? 0.55 : 0.72);
+        const landedMidFlip =
+          Math.abs(s.airPitchTweak) > 0.5 && pitchMisalignRad > maxSafePitchRad;
 
         const launchKicker =
           s.activeLaunchKickerId >= 0
@@ -1424,7 +1437,7 @@ export function stepSnowPhysics(
             hitSweetSpot || isRealCliffDrop ? 1.55 : 0.95,
           );
 
-          const flipStr = flips360 >= 1 ? (s.airPitchTweak < 0 ? "BACKFLIP " : "FRONTFLIP ") : "";
+          const flipStr = flips360 >= 1 ? (s.airPitchTweak > 0 ? "BACKFLIP " : "FRONTFLIP ") : "";
           const spinStr = spins180 >= 1 ? `${spins180 * 180}° ` : "";
           const grabStr = hasGrab && s.grabNameEarned ? `${s.grabNameEarned} ` : "";
           setBanner(
