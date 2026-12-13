@@ -10,6 +10,7 @@ import type {
   GraphicsQuality,
   MountainConfig,
   MountainPresetId,
+  RideStyle,
   RunScoreBreakdown,
   SnowSimState,
 } from "./sim/types";
@@ -49,6 +50,7 @@ const COMP_ROTATION: MountainPresetId[] = ["bluebird", "moguls", "powder"];
 export function App() {
   const [mountain, setMountain] = useState<MountainConfig>(DEFAULT_MOUNTAIN);
   const [gear, setGear] = useState<GearConfig>(DEFAULT_GEAR);
+  const [rideStyle, setRideStyle] = useState<RideStyle>("all_mountain");
   const [cameraMode, setCameraMode] = useState<CameraMode>("chase");
   const [difficulty, setDifficulty] = useState<Difficulty>("mid");
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>("high");
@@ -75,7 +77,13 @@ export function App() {
   const initialWorldRef = useRef(generateMountainWorld(DEFAULT_MOUNTAIN, seedRef.current));
   const simCtxRef = useRef<SnowSimContext>(createSnowSimContext(initialWorldRef.current));
   const simStateRef = useRef<SnowSimState>(
-    createInitialSnowState(DEFAULT_MOUNTAIN, DEFAULT_GEAR.discipline, initialWorldRef.current),
+    createInitialSnowState(
+      DEFAULT_MOUNTAIN,
+      DEFAULT_GEAR.discipline,
+      initialWorldRef.current,
+      0,
+      "all_mountain",
+    ),
   );
   const [hudState, setHudState] = useState<SnowSimState>(() => ({ ...simStateRef.current }));
 
@@ -102,7 +110,7 @@ export function App() {
       const freshWorld = generateMountainWorld(cfg, seedRef.current);
       simCtxRef.current = createSnowSimContext(freshWorld);
       const best = simStateRef.current.bestScore;
-      const nextState = createInitialSnowState(cfg, disc, freshWorld, best);
+      const nextState = createInitialSnowState(cfg, disc, freshWorld, best, rideStyle);
       // Sync input counters so stale presses don't fire on frame 1
       nextState.lastSpacePressCount = inputRef.current.spacePressCount;
       nextState.lastSpaceReleaseCount = inputRef.current.spaceReleaseCount;
@@ -115,7 +123,7 @@ export function App() {
       setWorldVersion((v) => v + 1);
       setHudState({ ...nextState });
     },
-    [mountain, gear.discipline],
+    [mountain, gear.discipline, rideStyle],
   );
 
   // Rebuild mountain world cleanly whenever density/slope/mogul/preset sliders change
@@ -380,6 +388,7 @@ export function App() {
         <SnowScene
           mountain={mountain}
           gear={gear}
+          rideStyle={rideStyle}
           cameraMode={cameraMode}
           difficulty={difficulty}
           graphicsQuality={graphicsQuality}
@@ -400,6 +409,8 @@ export function App() {
           onSelectMountainPreset={handleSelectMountainPreset}
           gear={gear}
           setGear={setGear}
+          rideStyle={rideStyle}
+          setRideStyle={setRideStyle}
           cameraMode={cameraMode}
           setCameraMode={setCameraMode}
           difficulty={difficulty}
@@ -422,6 +433,8 @@ export function App() {
         screen={screen}
         gear={gear}
         setGear={setGear}
+        rideStyle={rideStyle}
+        setRideStyle={setRideStyle}
         activePresetId={mountain.preset}
         onSelectPreset={handleSelectMountainPreset}
         difficulty={difficulty}

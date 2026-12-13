@@ -8,6 +8,7 @@ import type {
   GearConfig,
   GraphicsQuality,
   MountainPresetId,
+  RideStyle,
   RunScoreBreakdown,
   SkiShapePresetId,
 } from "../sim/types";
@@ -24,6 +25,8 @@ interface MenuOverlaysProps {
   screen: GameScreen;
   gear: GearConfig;
   setGear: React.Dispatch<React.SetStateAction<GearConfig>>;
+  rideStyle: RideStyle;
+  setRideStyle: React.Dispatch<React.SetStateAction<RideStyle>>;
   activePresetId: MountainPresetId;
   onSelectPreset: (id: MountainPresetId) => void;
   difficulty: Difficulty;
@@ -51,6 +54,8 @@ export function MenuOverlays({
   screen,
   gear,
   setGear,
+  rideStyle,
+  setRideStyle,
   activePresetId,
   onSelectPreset,
   difficulty,
@@ -113,6 +118,45 @@ export function MenuOverlays({
                 <small>SPACE = Hold &amp; Release Crouch Pump + Custom Shapes</small>
               </div>
             </button>
+          </div>
+
+          {/* Riding Style Selector: All-Mountain, Steep Chutes, or Classic Arcade */}
+          <div className="comp-section">
+            <div className="comp-label-row">
+              <span>RIDING STYLE &amp; PACE</span>
+              <span>Choose technical line-finding or classic fast arcade</span>
+            </div>
+            <div className="howto-primary">
+              {(
+                [
+                  {
+                    id: "all_mountain",
+                    title: "⛰️ All-Mountain",
+                    sub: "22–58 km/h · Carve across the fall line to control speed & thread chutes",
+                  },
+                  {
+                    id: "chutes",
+                    title: "🪨 Steep Chutes",
+                    sub: "16–46 km/h · Deliberate side-traverses & turn-by-turn technical lines",
+                  },
+                  {
+                    id: "arcade",
+                    title: "⚡ Arcade (v1)",
+                    sub: "Fast high-speed carving & big air down the whole mountain",
+                  },
+                ] as { id: RideStyle; title: string; sub: string }[]
+              ).map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  className={`spot-preset-btn ${rideStyle === st.id ? "active" : ""}`}
+                  onClick={() => setRideStyle(st.id)}
+                >
+                  <strong>{st.title}</strong>
+                  <span>{st.sub}</span>
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Quick Controls Box */}
@@ -387,8 +431,8 @@ export function MenuOverlays({
               <strong>⚡ {run.perfectBoosts} (×{run.bestStreak})</strong>
             </div>
             <div className="summary-stat">
-              <span>Racing Gates</span>
-              <strong>🏁 {run.gatesCleared}</strong>
+              <span>Chutes / Gates</span>
+              <strong>🪨 {run.chutesThreaded} · 🏁 {run.gatesCleared}</strong>
             </div>
             <div className="summary-stat">
               <span>Park Rails</span>

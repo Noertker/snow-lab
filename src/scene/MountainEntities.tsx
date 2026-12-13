@@ -320,6 +320,29 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
         <ParkRailMesh key={rail.id} rail={rail} config={config} simCtxRef={simCtxRef} />
       ))}
 
+      {/* ── 2B. SCULPTED 3D GRANITE ROCK OUTCROPS & CHUTES! ── */}
+      {world.rocks.map((rk) => (
+        <group key={rk.id} position={[rk.x, rk.y, rk.z]} rotation={[0, rk.rotY, 0]}>
+          {/* Angular Granite Boulder Core */}
+          <mesh position={[0, rk.ry * 0.42, 0]} scale={[rk.rx, rk.ry * 0.72, rk.rz]}>
+            <dodecahedronGeometry args={[1, 0]} />
+            <meshStandardMaterial color="#5b6776" roughness={0.92} metalness={0.05} />
+          </mesh>
+          {/* Darker Granite Base Skirt */}
+          <mesh position={[rk.rx * 0.16, rk.ry * 0.24, -rk.rz * 0.12]} scale={[rk.rx * 0.82, rk.ry * 0.48, rk.rz * 0.85]}>
+            <dodecahedronGeometry args={[1, 0]} />
+            <meshStandardMaterial color="#44505e" roughness={0.95} />
+          </mesh>
+          {/* Snow-Dusted Boulder Crown */}
+          {rk.snowCap && (
+            <mesh position={[0, rk.ry * 0.78, 0]} scale={[rk.rx * 0.78, rk.ry * 0.28, rk.rz * 0.78]}>
+              <dodecahedronGeometry args={[1, 0]} />
+              <meshStandardMaterial color="#f1f7ff" roughness={0.78} />
+            </mesh>
+          )}
+        </group>
+      ))}
+
       {/* ── 3. COMICAL 3D JERRYS ── */}
       {world.jerrys.map((j, idx) => (
         <group

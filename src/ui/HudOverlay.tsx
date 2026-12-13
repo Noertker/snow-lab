@@ -10,6 +10,7 @@ import type {
   GraphicsQuality,
   MountainConfig,
   MountainPresetId,
+  RideStyle,
   SkiShapePresetId,
   SnowSimState,
 } from "../sim/types";
@@ -27,6 +28,8 @@ interface HudOverlayProps {
   onSelectMountainPreset: (id: MountainPresetId) => void;
   gear: GearConfig;
   setGear: React.Dispatch<React.SetStateAction<GearConfig>>;
+  rideStyle: RideStyle;
+  setRideStyle: React.Dispatch<React.SetStateAction<RideStyle>>;
   cameraMode: CameraMode;
   setCameraMode: React.Dispatch<React.SetStateAction<CameraMode>>;
   difficulty: Difficulty;
@@ -89,6 +92,8 @@ export function HudOverlay({
   onSelectMountainPreset,
   gear,
   setGear,
+  rideStyle,
+  setRideStyle,
   cameraMode,
   setCameraMode,
   difficulty,
@@ -144,6 +149,11 @@ export function HudOverlay({
     leftPct = Math.min(100, (hudState.grabHoldSec / 1.1) * 100);
     leftFillClass = "fill-emerald";
     leftRightText = `${hudState.grabHoldSec.toFixed(1)}s`;
+  } else if (hudState.overSpeedChatter > 0.25 && rideStyle !== "arcade") {
+    leftLabel = "⚠️ TOO HOT — CARVE ACROSS FALL LINE!";
+    leftPct = Math.min(100, hudState.overSpeedChatter * 100);
+    leftFillClass = "fill-warn";
+    leftRightText = `${Math.round(hudState.speedKmh)} km/h`;
   } else if (hudState.speedCheckBlend > 0.25) {
     leftLabel = "🛑 SPEED CHECK BRAKING";
     leftPct = hudState.speedCheckBlend * 100;
@@ -234,6 +244,26 @@ export function HudOverlay({
             >
               🏂 Board
             </button>
+          </div>
+
+          <div className="seg-group" role="group" aria-label="Riding style">
+            {(
+              [
+                { id: "all_mountain", label: "All-Mtn", tip: "Technical fall-line carving (22–58 km/h)" },
+                { id: "chutes", label: "Chutes", tip: "Ultra-technical steep traverses & chutes (16–46 km/h)" },
+                { id: "arcade", label: "Arcade", tip: "Classic v1 high-speed carving" },
+              ] as { id: RideStyle; label: string; tip: string }[]
+            ).map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                title={st.tip}
+                className={`seg-btn ${rideStyle === st.id ? "active" : ""}`}
+                onClick={() => setRideStyle(st.id)}
+              >
+                {st.label}
+              </button>
+            ))}
           </div>
 
           <div className="seg-group" role="group" aria-label="Difficulty">
@@ -849,8 +879,10 @@ export function HudOverlay({
               <strong>{Math.round(hudState.verticalDropM)} m</strong>
             </div>
             <div className="tel-item">
-              <span>GATES</span>
-              <strong>🏁 {hudState.gatesCleared}</strong>
+              <span>CHUTES / GATES</span>
+              <strong>
+                🪨 {hudState.chutesThreaded} · 🏁 {hudState.gatesCleared}
+              </strong>
             </div>
             <div className="tel-item">
               <span>RAILS / AIR</span>

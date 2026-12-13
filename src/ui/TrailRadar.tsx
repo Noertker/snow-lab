@@ -68,6 +68,20 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
             ctx2d.strokeRect(toX(LIFT_X - 10.5), baseY - 5, 21 * scaleX, 10);
           }
 
+          // Granite Rock Outcrops (dark slate boulders framing snow chutes!)
+          ctx2d.fillStyle = "rgba(71, 85, 105, 0.88)";
+          for (const rk of world.rocks) {
+            const dz = s.z - rk.z;
+            if (dz < -rangeBehind - 6 || dz > rangeAhead + 6) continue;
+            const px = toX(rk.x);
+            const py = toY(rk.z);
+            const rw = Math.max(2.6, rk.rx * scaleX * 1.15);
+            const rh = Math.max(2.6, rk.rz * scaleZ * 1.15);
+            ctx2d.beginPath();
+            ctx2d.ellipse(px, py, rw, rh, 0, 0, Math.PI * 2);
+            ctx2d.fill();
+          }
+
           // Trees
           ctx2d.fillStyle = "rgba(21, 128, 61, 0.58)";
           for (const t of world.trees) {

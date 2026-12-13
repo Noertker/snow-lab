@@ -214,8 +214,9 @@ export function RiderAndGear({
           s.activeGrab === "method" ? 0.58 : s.activeGrab === "japan" ? -0.45 : 0;
 
         rootRef.current.rotation.y = -s.headingRad + s.airSpinRad + speedCheckYaw + railYaw;
-        const chatterPitch = s.bumpChatter > 0.15 ? Math.sin(t * 28) * s.bumpChatter * 0.16 : 0;
-        const chatterRoll = s.bumpChatter > 0.15 ? Math.cos(t * 24) * s.bumpChatter * 0.14 : 0;
+        const totalChatter = Math.min(1, s.bumpChatter + s.overSpeedChatter * 0.85);
+        const chatterPitch = totalChatter > 0.15 ? Math.sin(t * 28) * totalChatter * 0.16 : 0;
+        const chatterRoll = totalChatter > 0.15 ? Math.cos(t * 24) * totalChatter * 0.14 : 0;
         rootRef.current.rotation.x = s.pitchRad + s.airPitchTweak + chatterPitch;
         rootRef.current.rotation.z =
           -s.rollRad - s.speedCheckBlend * s.speedCheckDir * 0.36 + grabMethodRoll + chatterRoll;

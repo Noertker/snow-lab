@@ -6,6 +6,8 @@ import type {
   MountainConfig,
   ParkRail,
   RacingGate,
+  RockChute,
+  RockObstacle,
   SnowballPickup,
   TreeObstacle,
 } from "./types";
@@ -37,6 +39,8 @@ export interface TerrainSample {
 export interface MountainWorld {
   seed: number;
   trees: TreeObstacle[];
+  rocks: RockObstacle[];
+  chutes: RockChute[];
   kickers: KickerRamp[];
   gates: RacingGate[];
   rails: ParkRail[];
@@ -73,6 +77,15 @@ export function getTrailCenterX(z: number): number {
     Math.sin(z * 0.0085) * 11.5 +
     Math.sin(z * 0.019 + 1.3) * 4.5;
   return meander * (1 - summitBlend) * (1 - baseBlend) + LIFT_X * (summitBlend * 0.72 + baseBlend * 0.96);
+}
+
+/**
+ * Secondary winding backcountry tree-glade corridor for deliberate line-finding!
+ */
+export function getGladeCorridorX(z: number): number {
+  const main = getTrailCenterX(z);
+  const side = Math.sin(z * 0.0062 + 1.1) >= 0 ? -1 : 1;
+  return Math.max(-38, Math.min(12, main + side * (16 + Math.sin(z * 0.017) * 5.5)));
 }
 
 /**
@@ -341,7 +354,76 @@ export function generateMountainWorld(config: MountainConfig, seed = 4207): Moun
     };
   });
 
-  // ── 3. Alpine Pine Forest (Keep gates, rails, kickers, lift corridor clean!) ──
+  // ── 2B. Granite Rock Outcrops & Technical Snow Chutes! ───────────────────
+  const rocks: RockObstacle[] = [];
+  const chutes: RockChute[] = [];
+  let rockId = 0;
+
+  const isChutesPreset = config.preset === "chutes";
+  const chuteZSpots = isChutesPreset
+    ? [-85, -185, -285, -390, -495, -605, -715, -830, -955]
+    : [-110, -255, -385, -515, -660, -815, -965];
+
+  for (let i = 0; i < chuteZSpots.length; i++) {
+    const z = chuteZSpots[i];
+    const center = getTrailCenterX(z);
+    // Alternate chute corridor slightly left/right to force S-turn entry & exit!
+    const offset = (i % 2 === 0 ? -1 : 1) * (6.5 + (i % 3) * 2.8);
+    const chuteX = Math.max(-28, Math.min(11, center + offset));
+    const corridorW = isChutesPreset ? 7.6 + (i % 2) * 1.4 : 9.2 + (i % 2) * 1.8;
+
+    chutes.push({
+      id: i,
+      x: chuteX,
+      z,
+      width: corridorW,
+      passed: false,
+    });
+
+    // Left & right granite boulder walls framing the navigable snow chute!
+    for (const side of [-1, 1] as const) {
+      const rx = 2.6 + rng() * 1.4;
+      const rz = 3.0 + rng() * 1.7;
+      const ry = 2.5 + rng() * 2.2 + (isChutesPreset ? 0.9 : 0);
+      const bx = chuteX + side * (corridorW * 0.5 + rx * 0.88);
+      if (Math.abs(bx - LIFT_X) < 5.5) continue;
+      rocks.push({
+        id: rockId++,
+        x: bx,
+        z: z + (rng() - 0.5) * 2.4,
+        y: sampleMountainHeight(bx, z, config, kickers),
+        rx,
+        ry,
+        rz,
+        rotY: rng() * Math.PI * 2,
+        snowCap: true,
+      });
+
+      // Secondary stepped shoulder rock to make the rock band feel organic & dramatic
+      if (isChutesPreset || rng() < 0.65) {
+        const srx = 1.8 + rng() * 1.2;
+        const srz = 2.0 + rng() * 1.4;
+        const sry = 1.6 + rng() * 1.4;
+        const sbx = bx + side * (rx * 0.95 + srx * 0.6);
+        const sbz = z + (rng() - 0.5) * 5.2;
+        if (Math.abs(sbx - LIFT_X) >= 5.5 && Math.abs(sbx) < TRAIL_HALF_WIDTH + 2) {
+          rocks.push({
+            id: rockId++,
+            x: sbx,
+            z: sbz,
+            y: sampleMountainHeight(sbx, sbz, config, kickers),
+            rx: srx,
+            ry: sry,
+            rz: srz,
+            rotY: rng() * Math.PI * 2,
+            snowCap: rng() < 0.85,
+          });
+        }
+      }
+    }
+  }
+
+  // ── 3. Alpine Pine Forest (Sculpted Glade Corridors & Clean Feature Clearances!) ──
   const trees: TreeObstacle[] = [];
   let treeId = 0;
 
@@ -349,6 +431,22 @@ export function generateMountainWorld(config: MountainConfig, seed = 4207): Moun
     if (z > -22) return true;
     if (z < -1078) return true;
     if (Math.abs(x - LIFT_X) < 6.8) return true;
+    // Carve a readable winding main snow corridor (~11m wide) AND a tighter backcountry glade lane (~7.5m wide)!
+    const mainX = getTrailCenterX(z);
+    if (Math.abs(x - mainX) < 5.4) return true;
+    const gladeX = getGladeCorridorX(z);
+    if (Math.abs(x - gladeX) < 4.0) return true;
+
+    for (const c of chutes) {
+      if (Math.abs(x - c.x) < c.width * 0.62 + 3.2 && Math.abs(z - c.z) < 12) {
+        return true;
+      }
+    }
+    for (const rk of rocks) {
+      if (Math.abs(x - rk.x) < rk.rx + 2.4 && Math.abs(z - rk.z) < rk.rz + 2.4) {
+        return true;
+      }
+    }
     for (const k of kickers) {
       if (Math.abs(x - k.x) < k.width * 0.9 + 5 && z <= k.z + 9 && z >= k.z - k.length - 20) {
         return true;
@@ -534,6 +632,8 @@ export function generateMountainWorld(config: MountainConfig, seed = 4207): Moun
   return {
     seed,
     trees,
+    rocks,
+    chutes,
     kickers,
     gates,
     rails,

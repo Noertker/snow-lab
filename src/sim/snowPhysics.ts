@@ -5,6 +5,7 @@ import type {
   GearConfig,
   GrabType,
   MountainConfig,
+  RideStyle,
   RunScoreBreakdown,
   SnowBurstEvent,
   SnowSimState,
@@ -95,6 +96,82 @@ export function computeGearHandling(gear: GearConfig): GearHandlingProfile {
   };
 }
 
+interface RideStyleParams {
+  slopeGravityMult: number;
+  maxCruiseMs: number;
+  boostMaxBonusMs: number;
+  minCruiseMs: number;
+  minBrakeMs: number;
+  maxHeadingRad: number;
+  turnRateMult: number;
+  edgeRespMult: number;
+  crossSlopeScrub: number; // speed naturally shed by carving across the fall line!
+  carveDragMult: number;
+  brakeDragMult: number;
+  boostKickScale: number;
+  boostAccelScale: number;
+  boostTurnSnap: number;
+  overSpeedThresholdMs: number; // above this while straight-lining -> chatter!
+  chatterEnabled: boolean;
+}
+
+const RIDE_STYLE_PARAMS: Record<RideStyle, RideStyleParams> = {
+  all_mountain: {
+    slopeGravityMult: 0.92,
+    maxCruiseMs: 16.4, // ~59 km/h realistic controlled all-mountain top cruise
+    boostMaxBonusMs: 2.6, // ~68 km/h on boost
+    minCruiseMs: 4.4,
+    minBrakeMs: 1.8,
+    maxHeadingRad: 1.38, // ±79° wide C-turns across the hill!
+    turnRateMult: 1.24,
+    edgeRespMult: 1.18,
+    crossSlopeScrub: 0.42,
+    carveDragMult: 0.24,
+    brakeDragMult: 3.1,
+    boostKickScale: 0.62,
+    boostAccelScale: 0.56,
+    boostTurnSnap: 1.42,
+    overSpeedThresholdMs: 14.2, // ~51 km/h straight-line chatter threshold
+    chatterEnabled: true,
+  },
+  chutes: {
+    slopeGravityMult: 0.78,
+    maxCruiseMs: 12.8, // ~46 km/h deliberate technical chute speed!
+    boostMaxBonusMs: 2.0, // ~53 km/h on boost
+    minCruiseMs: 3.4,
+    minBrakeMs: 1.3,
+    maxHeadingRad: 1.48, // ±85° true side-traverse across steep couloirs!
+    turnRateMult: 1.36,
+    edgeRespMult: 1.28,
+    crossSlopeScrub: 0.58,
+    carveDragMult: 0.34,
+    brakeDragMult: 3.7,
+    boostKickScale: 0.46,
+    boostAccelScale: 0.44,
+    boostTurnSnap: 1.56,
+    overSpeedThresholdMs: 11.4, // ~41 km/h straight-line chatter threshold
+    chatterEnabled: true,
+  },
+  arcade: {
+    slopeGravityMult: 1.48,
+    maxCruiseMs: 31.0, // ~112 km/h classic v1 fast carve!
+    boostMaxBonusMs: 5.0,
+    minCruiseMs: 6.2,
+    minBrakeMs: 2.6,
+    maxHeadingRad: 1.32,
+    turnRateMult: 1.0,
+    edgeRespMult: 1.0,
+    crossSlopeScrub: 0.08,
+    carveDragMult: 0.14,
+    brakeDragMult: 2.75,
+    boostKickScale: 1.0,
+    boostAccelScale: 1.0,
+    boostTurnSnap: 1.24,
+    overSpeedThresholdMs: 99,
+    chatterEnabled: false,
+  },
+};
+
 export function createSnowSimContext(world: MountainWorld): SnowSimContext {
   return {
     world,
@@ -109,6 +186,7 @@ export function createInitialSnowState(
   discipline: Discipline,
   world: MountainWorld,
   bestScore = 0,
+  rideStyle: RideStyle = "all_mountain",
 ): SnowSimState {
   const startX = LIFT_X;
   const startZ = SUMMIT_LIFT_Z - 4;
@@ -187,6 +265,13 @@ export function createInitialSnowState(
     wipeoutDuration: 1.45,
     wipeoutCause: "none",
     crashes: 0,
+
+    rideStyle,
+    overSpeedChatter: 0,
+    carvePeakHeading: 0,
+    shapedTurns: 0,
+    chutesThreaded: 0,
+    lineControlState: "controlled",
 
     mogulGroove: 0,
     bumpChatter: 0,
@@ -398,17 +483,19 @@ function finalizeRun(
 
   const rawJudge =
     3.4 +
-    Math.min(2.2, s.perfectBoosts * 0.24) +
-    Math.min(1.3, s.gatesCleared * 0.16 + s.railsGrinded * 0.35 + s.grabsLanded * 0.32) +
+    Math.min(2.0, s.perfectBoosts * 0.22 + s.shapedTurns * 0.08) +
+    Math.min(1.6, s.gatesCleared * 0.16 + s.chutesThreaded * 0.35 + s.railsGrinded * 0.35 + s.grabsLanded * 0.32) +
     Math.min(1.1, s.jerrysBonked * 0.35 + s.treesThreaded * 0.12) +
-    Math.min(1.1, (s.maxSpeedKmh / 88) * 1.0) +
+    Math.min(0.9, (s.maxSpeedKmh / 75) * 0.9) +
     (caughtLift ? 0.9 : 0.2) -
     Math.min(2.8, s.crashes * 0.85);
   const judgeRating = Number(clamp(rawJudge, 1.0, 10.0).toFixed(1));
 
   let highlight = "Clean Alpine Run!";
-  if (caughtLift && s.crashes === 0 && (s.railsGrinded >= 2 || s.gatesCleared >= 5)) {
-    highlight = "🏆 Complete Mountain Mastery — Gates, Park & Chairlift Catch!";
+  if (caughtLift && s.crashes === 0 && (s.chutesThreaded >= 3 || s.gatesCleared >= 5)) {
+    highlight = "🏆 Masterful Line Finding — Rock Chutes, Shaped Carves & Lift Catch!";
+  } else if (s.chutesThreaded >= 3) {
+    highlight = `🪨 Technical Chute Expert — Threaded ${s.chutesThreaded} Granite Chutes!`;
   } else if (s.grabsLanded >= 2) {
     highlight = `🏔️ Big-Air Style — Stomped ${s.grabsLanded} Grab Tricks!`;
   } else if (s.railsGrinded >= 2) {
@@ -433,6 +520,8 @@ function finalizeRun(
     perfectBoosts: s.perfectBoosts,
     bestStreak: s.bestStreak,
     gatesCleared: s.gatesCleared,
+    chutesThreaded: s.chutesThreaded,
+    shapedTurns: s.shapedTurns,
     railsGrinded: s.railsGrinded,
     grabsLanded: s.grabsLanded,
     jerrysBonked: s.jerrysBonked,
@@ -459,8 +548,11 @@ export function stepSnowPhysics(
   gear: GearConfig,
   difficulty: Difficulty,
   ctx: SnowSimContext,
+  rideStyle: RideStyle = "all_mountain",
 ): SnowSimState {
   s.discipline = gear.discipline;
+  s.rideStyle = rideStyle;
+  const styleP = RIDE_STYLE_PARAMS[rideStyle];
   const handling = computeGearHandling(gear);
 
   // Consume input edges cleanly
@@ -730,17 +822,39 @@ export function stepSnowPhysics(
 
   if (switchedTurn) {
     s.polePlantWindowSec = 0.44;
+    // Reward completing a real rounded C-turn across the fall line before linking into the next turn!
+    if (s.carvePeakHeading >= 0.56 && s.airHeightM <= 0.15) {
+      s.shapedTurns += 1;
+      s.overSpeedChatter = Math.max(0, s.overSpeedChatter - 0.35);
+      if (rideStyle !== "arcade") {
+        const turnPts = rideStyle === "chutes" ? 95 : 75;
+        awardPoints(s, turnPts, true);
+        if (s.bannerTimer <= 0.15) {
+          setBanner(
+            s,
+            rideStyle === "chutes"
+              ? `🪨 TECHNICAL PIVOT! +${turnPts}`
+              : `⛷️ SHAPED CARVE! +${turnPts}`,
+            "boost",
+            0.95,
+          );
+        }
+      }
+    }
+    s.carvePeakHeading = 0;
+
     // Rhythmic edge-to-edge turn transitions in the mogul troughs build your Bump Groove!
     if (terrain.mogulMask > 0.22 && s.airHeightM <= 0.15) {
-      const troughBonus = terrain.mogulPhase < 0.25 ? 0.16 : 0.08;
+      const troughBonus = terrain.mogulPhase < 0.25 ? 0.18 : 0.09;
       s.mogulGroove = clamp(s.mogulGroove + troughBonus * terrain.mogulMask, 0, 1);
-      s.bumpChatter = Math.max(0, s.bumpChatter - 0.22);
+      s.bumpChatter = Math.max(0, s.bumpChatter - 0.24);
     }
     if (isSki && s.polePlantPreBufferSec > 0 && s.airHeightM <= 0.15) {
       s.polePlantPreBufferSec = 0;
-      triggerSkiPolePlantBoost(s, ctx, steerInput > 0 ? 1 : -1, true, handling, terrain.mogulMask);
+      triggerSkiPolePlantBoost(s, ctx, steerInput > 0 ? 1 : -1, true, handling, terrain.mogulMask, styleP);
     }
   }
+  s.carvePeakHeading = Math.max(s.carvePeakHeading, Math.abs(s.headingRad));
 
   if (steerInput !== 0) {
     s.lastTurnSign = steerInput > 0 ? 1 : -1;
@@ -771,7 +885,7 @@ export function stepSnowPhysics(
 
         if (inInitiationWindow || isTransitioningEdge) {
           s.polePlantWindowSec = 0;
-          triggerSkiPolePlantBoost(s, ctx, plantSide, true, handling, terrain.mogulMask);
+          triggerSkiPolePlantBoost(s, ctx, plantSide, true, handling, terrain.mogulMask, styleP);
         } else if (isLoadedCarve) {
           s.polePlantPreBufferSec = 0.48;
           s.polePlantTimer = 0.32;
@@ -803,7 +917,7 @@ export function stepSnowPhysics(
         s.crouchCharge = Math.min(1.0, s.crouchCharge + dt * chargeRate);
       } else {
         if (spaceReleased && s.crouchCharge >= 0.18) {
-          triggerBoardCrouchPumpBoost(s, ctx, terrain.rollerCompression, handling, terrain.mogulMask);
+          triggerBoardCrouchPumpBoost(s, ctx, terrain.rollerCompression, handling, terrain.mogulMask, styleP);
         }
         s.crouchDepth += ((tucking ? 0.45 : speedChecking ? 0.4 : 0) - s.crouchDepth) * expDamp(10, dt);
         s.crouchCharge = Math.max(0, s.crouchCharge - dt * 3.5);
@@ -909,27 +1023,32 @@ export function stepSnowPhysics(
     }
   }
 
-  // ── 4E. EDGE CARVING, SPEED, AND GRAVITY (WITH SHAPE MODIFIERS!) ────────
+  // ── 4E. EDGE CARVING, FALL-LINE SPEED CONTROL & OVER-SPEED CHATTER ──────
   const grooveAgility = s.inMogulGroove ? 1.2 : 1.0;
   const edgeResponsiveness =
     (isSki ? 7.8 + gear.edgeStiffness * 3.5 : 6.2 + gear.edgeStiffness * 2.8) *
     handling.carveTurnMult *
-    grooveAgility;
+    grooveAgility *
+    styleP.edgeRespMult;
   const targetEdge = steerInput !== 0 ? steerInput : 0;
   s.edgeLean += (targetEdge - s.edgeLean) * expDamp(edgeResponsiveness, dt);
 
-  const boostCarveBonus = s.boostTimer > 0 ? 1.24 : 1.0;
+  const boostCarveBonus = s.boostTimer > 0 ? styleP.boostTurnSnap : 1.0;
   const powderFloatPenalty = Math.max(0, 1 - (terrain.powderMask * 0.14) / handling.powderFloatMult);
+  // Slight edge washout if straight-lining way too hot in technical modes (teaches shaping turns!)
+  const chatterTurnPenalty = 1 - s.overSpeedChatter * 0.28;
   const baseTurnRate =
     (isSki ? 1.82 : 1.64) *
     (0.82 + gear.edgeStiffness * 0.34) *
     handling.carveTurnMult *
     grooveAgility *
-    (1 - s.speedCheckBlend * 0.25);
+    styleP.turnRateMult *
+    chatterTurnPenalty *
+    (1 - s.speedCheckBlend * 0.18);
 
   if (!isAirborne) {
     s.headingRad += s.edgeLean * baseTurnRate * boostCarveBonus * powderFloatPenalty * dt;
-    s.headingRad = clamp(s.headingRad, -1.32, 1.32);
+    s.headingRad = clamp(s.headingRad, -styleP.maxHeadingRad, styleP.maxHeadingRad);
     s.airPitchTweak += (0 - s.airPitchTweak) * expDamp(12, dt);
   } else {
     // Mid-air spins & pitch tweaks (crisp rotation speed tuned for shorter realistic airtime!)
@@ -940,36 +1059,67 @@ export function stepSnowPhysics(
     s.airPitchTweak += (pitchInput * 0.42 - s.airPitchTweak) * expDamp(9, dt);
   }
 
-  // Gravity & speed integration
+  // Gravity & real Fall-Line Carve Speed Control:
+  // Pointing straight down the hill (cosHead ≈ 1) accelerates; carving across the hill (sinHead → 1) naturally scrubs speed!
   const cosHead = Math.cos(s.headingRad);
+  const sinHead = Math.sin(s.headingRad);
   const localSlopeRad = (terrain.slopeDeg * Math.PI) / 180;
-  const slopeAccel = GRAVITY * Math.sin(localSlopeRad) * Math.max(0.18, cosHead) * 1.48;
+  const slopeAccel =
+    GRAVITY * Math.sin(localSlopeRad) * Math.max(0.06, cosHead) * styleP.slopeGravityMult;
 
-  const boostAccel = s.boostTimer > 0 ? (6.4 + s.boostStrength * 5.8) : 0;
-  const tuckAccel = tucking && !isAirborne ? 2.4 : 0;
+  const boostAccel =
+    s.boostTimer > 0 ? (6.4 + s.boostStrength * 5.8) * styleP.boostAccelScale : 0;
+  const tuckAccel = tucking && !isAirborne ? (rideStyle === "arcade" ? 2.4 : 1.35) : 0;
 
   const waxFactor = (0.88 + gear.waxSpeed * 0.24) * handling.speedMult;
-  const effectivePowDrag = (terrain.powderMask * (isSki ? 0.011 : 0.006)) / handling.powderFloatMult;
-  const snowDrag = (0.011 + effectivePowDrag) / waxFactor;
-  const aeroDrag = tucking || s.crouchDepth > 0.5 ? 0.0052 : 0.0076;
-  const carveDrag = Math.abs(s.edgeLean) * (s.boostTimer > 0 ? 0.04 : 0.14);
+  const effectivePowDrag = (terrain.powderMask * (isSki ? 0.014 : 0.008)) / handling.powderFloatMult;
+  const snowDrag = (0.014 + effectivePowDrag) / waxFactor;
+  const aeroDrag = tucking || s.crouchDepth > 0.5 ? 0.0052 : 0.0078;
+  // Cross-slope edge pressure sheds speed cleanly as you turn your skis across the fall line!
+  const crossSlopeBrake = sinHead * sinHead * styleP.crossSlopeScrub * (0.65 + Math.abs(s.edgeLean) * 0.55);
+  const carveDrag = Math.abs(s.edgeLean) * (s.boostTimer > 0 ? styleP.carveDragMult * 0.35 : styleP.carveDragMult);
   // Crisp, responsive Speed Check / Hockey-Stop braking!
-  const brakeDrag = s.speedCheckBlend * 2.75 * handling.brakeGripMult;
+  const brakeDrag = s.speedCheckBlend * styleP.brakeDragMult * handling.brakeGripMult;
+
+  // Over-Speed Chatter when straight-lining past controlled speed in All-Mountain / Chutes!
+  if (styleP.chatterEnabled && !isAirborne) {
+    const straightLining = Math.abs(s.headingRad) < 0.34 && Math.abs(s.edgeLean) < 0.3 && s.speedCheckBlend < 0.2;
+    if (s.speedMs > styleP.overSpeedThresholdMs && straightLining) {
+      const excess = s.speedMs - styleP.overSpeedThresholdMs;
+      s.overSpeedChatter = clamp(s.overSpeedChatter + dt * (0.38 + excess * 0.16), 0, 1);
+      s.lineControlState = "too_hot";
+      if (s.overSpeedChatter > 0.52 && s.bannerTimer <= 0.15) {
+        setBanner(s, "⚠️ TOO HOT! CARVE ACROSS THE FALL LINE OR SPEED CHECK [↓]!", "warn", 1.1);
+      }
+    } else {
+      s.overSpeedChatter = Math.max(0, s.overSpeedChatter - dt * (0.85 + Math.abs(sinHead) * 1.4));
+      s.lineControlState =
+        s.speedMs > styleP.overSpeedThresholdMs * 0.88 ? "charging" : "controlled";
+    }
+  } else {
+    s.overSpeedChatter = 0;
+    s.lineControlState = "controlled";
+  }
 
   // Slight extra bump-chatter drag when out of groove, vs smooth butter glide when locked in groove!
-  const mogulDrag =
-    onMoguls && !s.inMogulGroove ? s.bumpChatter * 0.28 : 0;
+  const mogulDrag = onMoguls && !s.inMogulGroove ? s.bumpChatter * 0.28 : 0;
   const targetSpeedDelta =
     (slopeAccel +
       boostAccel +
       tuckAccel -
       s.speedMs *
-        (snowDrag * s.speedMs * 0.12 + aeroDrag * s.speedMs * 0.08 + carveDrag + brakeDrag + mogulDrag)) *
+        (snowDrag * s.speedMs * 0.12 +
+          aeroDrag * s.speedMs * 0.08 +
+          crossSlopeBrake +
+          carveDrag +
+          brakeDrag +
+          mogulDrag)) *
     dt;
 
-  // Matching top-speed ceiling so Ski Pole Plant & Snowboard Crouch Pump feel equally fast!
-  const maxSpeedMs = 31.0 * waxFactor + (s.boostTimer > 0 ? 5.0 : 0);
-  const minCruiseMs = speedChecking ? 2.6 : 6.2;
+  // Style-calibrated top speed ceiling (identical for Ski Pole Plant & Snowboard Crouch Pump!)
+  const maxSpeedMs =
+    styleP.maxCruiseMs * waxFactor + (s.boostTimer > 0 ? styleP.boostMaxBonusMs : 0);
+  const minCruiseMs = speedChecking ? styleP.minBrakeMs : styleP.minCruiseMs;
   s.speedMs = clamp(s.speedMs + targetSpeedDelta, minCruiseMs, maxSpeedMs);
   s.speedKmh = s.speedMs * 3.6;
   if (s.speedKmh > s.maxSpeedKmh) s.maxSpeedKmh = s.speedKmh;
@@ -1143,6 +1293,7 @@ function triggerSkiPolePlantBoost(
   perfect: boolean,
   handling: GearHandlingProfile,
   mogulMask = 0,
+  styleP: RideStyleParams = RIDE_STYLE_PARAMS.all_mountain,
 ) {
   s.polePlantTimer = 0.38;
   s.polePlantSide = plantSide;
@@ -1152,6 +1303,7 @@ function triggerSkiPolePlantBoost(
   s.polePlantPos = [s.x + sideX, s.y, s.z + sideZ];
   spawnBurst(ctx, s.x + sideX, s.y + 0.15, s.z + sideZ, "#7dd3fc", 0.9);
 
+  s.overSpeedChatter = Math.max(0, s.overSpeedChatter - 0.35);
   if (mogulMask > 0.2) {
     s.mogulGroove = clamp(s.mogulGroove + 0.26 * mogulMask, 0, 1);
     s.bumpChatter = Math.max(0, s.bumpChatter - 0.45);
@@ -1162,29 +1314,29 @@ function triggerSkiPolePlantBoost(
   s.flowDecayTimer = 4.6;
   s.perfectBoosts += 1;
 
-  // Identical speed boost profile to Snowboard Crouch Pump!
+  // Identical speed boost profile to Snowboard Crouch Pump, scaled to active RideStyle!
   const streakIdx = s.flowStreak - 1;
   s.boostTimer = UNIFIED_BOOST_DURATION;
   s.boostStrength =
     (UNIFIED_BOOST_BASE_STRENGTH + streakIdx * UNIFIED_BOOST_STREAK_STRENGTH) * handling.pumpPopMult;
-  s.speedMs = Math.min(
-    36,
-    s.speedMs + (UNIFIED_BOOST_BASE_KICK + streakIdx * UNIFIED_BOOST_STREAK_KICK) * handling.pumpPopMult,
-  );
+  const kick =
+    (UNIFIED_BOOST_BASE_KICK + streakIdx * UNIFIED_BOOST_STREAK_KICK) *
+    styleP.boostKickScale *
+    handling.pumpPopMult;
+  s.speedMs = Math.min(styleP.maxCruiseMs + styleP.boostMaxBonusMs, s.speedMs + kick);
 
-  // Modest, balanced rhythm points (60..120 pts — speed & flow is the main reward!)
   const pts = 60 + streakIdx * 15;
   awardPoints(s, pts, true);
   setBanner(
     s,
     mogulMask > 0.25
       ? `⛰️ MOGUL POLE PLANT ×${s.flowStreak}! +${pts}`
-      : `⚡ PERFECT POLE PLANT ×${s.flowStreak}! +${pts}`,
+      : `⚡ POLE PLANT PIVOT ×${s.flowStreak}! +${pts}`,
     "boost",
-    1.25,
+    1.2,
     mogulMask > 0.25
       ? "Absorb the crests & plant into the troughs to lock your Bump Groove!"
-      : "Chain pole plants for speed — score big on Gates, Rails, Jumps & Jerrys!",
+      : "Guide your skis cleanly around each turn & thread Granite Chutes!",
   );
 }
 
@@ -1194,6 +1346,7 @@ function triggerBoardCrouchPumpBoost(
   rollerCompression: number,
   handling: GearHandlingProfile,
   mogulMask = 0,
+  styleP: RideStyleParams = RIDE_STYLE_PARAMS.all_mountain,
 ) {
   const charge = s.crouchCharge;
   const isRoller = rollerCompression > 0.52;
@@ -1201,6 +1354,7 @@ function triggerBoardCrouchPumpBoost(
 
   s.pumpPulse = 1.0;
   s.crouchCharge = 0;
+  s.overSpeedChatter = Math.max(0, s.overSpeedChatter - 0.35);
 
   if (mogulMask > 0.2) {
     s.mogulGroove = clamp(s.mogulGroove + (0.18 + charge * 0.14) * mogulMask, 0, 1);
@@ -1214,7 +1368,6 @@ function triggerBoardCrouchPumpBoost(
     s.perfectBoosts += 1;
   }
 
-  // Exact same speed boost & duration as Ski Pole Plant on a full pump (scales smoothly on light taps)!
   const powerFrac = isFullPump ? 1.0 : clamp(charge / 0.45, 0.45, 0.95);
   const streakIdx = Math.max(0, s.flowStreak - 1);
   s.boostTimer = UNIFIED_BOOST_DURATION * (0.72 + powerFrac * 0.28);
@@ -1222,17 +1375,15 @@ function triggerBoardCrouchPumpBoost(
     (UNIFIED_BOOST_BASE_STRENGTH + streakIdx * UNIFIED_BOOST_STREAK_STRENGTH) *
     powerFrac *
     handling.pumpPopMult;
-  s.speedMs = Math.min(
-    36,
-    s.speedMs +
-      (UNIFIED_BOOST_BASE_KICK + streakIdx * UNIFIED_BOOST_STREAK_KICK) *
-        powerFrac *
-        handling.pumpPopMult,
-  );
+  const kick =
+    (UNIFIED_BOOST_BASE_KICK + streakIdx * UNIFIED_BOOST_STREAK_KICK) *
+    powerFrac *
+    styleP.boostKickScale *
+    handling.pumpPopMult;
+  s.speedMs = Math.min(styleP.maxCruiseMs + styleP.boostMaxBonusMs, s.speedMs + kick);
 
   spawnBurst(ctx, s.x, s.y + 0.1, s.z, "#bae6fd", 0.7 + powerFrac * 0.4);
 
-  // Exact same balanced rhythm points as Ski Pole Plant (60..120 pts max!)
   const pts = Math.round((60 + streakIdx * 15) * powerFrac);
   awardPoints(s, pts, true);
   setBanner(
@@ -1242,13 +1393,13 @@ function triggerBoardCrouchPumpBoost(
       : isRoller
         ? `🔥 ROLLER CROUCH PUMP ×${Math.max(1, s.flowStreak)}! +${pts}`
         : isFullPump
-          ? `⚡ CAMBER PUMP BOOST ×${Math.max(1, s.flowStreak)}! +${pts}`
+          ? `⚡ CAMBER PUMP PIVOT ×${Math.max(1, s.flowStreak)}! +${pts}`
           : `🏂 MINI PUMP! +${pts}`,
     "boost",
-    1.25,
+    1.2,
     mogulMask > 0.25
       ? "Crouch-absorb over mogul crests & extend into troughs to hold your Bump Groove!"
-      : "Hold & release SPACE for full Pole-Plant-equivalent speed boost!",
+      : "Use crouch pumps to snap your board cleanly around boulders & tree chutes!",
   );
 }
 
@@ -1457,7 +1608,46 @@ function stepWorldEntities(
     }
   }
 
-  // ── E. Trees ────────────────────────────────────────────────────────────
+  // ── E. Granite Rock Outcrops & Chute Threading! ─────────────────────────
+  if (ridingActive && !s.onRail) {
+    for (const c of world.chutes) {
+      if (c.passed) continue;
+      if (s.z <= c.z + 0.8 && s.z >= c.z - 3.0) {
+        if (Math.abs(s.x - c.x) <= c.width * 0.54) {
+          c.passed = true;
+          s.chutesThreaded += 1;
+          awardPoints(s, 420, true);
+          spawnBurst(ctx, c.x, s.y + 0.7, c.z, "#38bdf8", 0.9);
+          setBanner(s, `🪨 GRANITE CHUTE THREADED! +420`, "boost", 1.35);
+        }
+      }
+    }
+
+    for (const rk of world.rocks) {
+      const dz = Math.abs(rk.z - s.z);
+      if (dz > rk.rz + 2.0) continue;
+      const dx = Math.abs(rk.x - s.x);
+      if (dx > rk.rx + 2.0) continue;
+      if (dx < rk.rx + 0.35 && dz < rk.rz + 0.35 && s.airHeightM < rk.ry * 0.68) {
+        if (s.immunityTimer > 0) {
+          const pushX = s.x >= rk.x ? 1 : -1;
+          s.x = rk.x + pushX * (rk.rx + 0.6);
+          spawnBurst(ctx, rk.x, rk.y + 1.0, rk.z, "#7dd3fc", 0.9);
+        } else {
+          triggerWipeout(
+            s,
+            ctx,
+            "rock",
+            difficulty,
+            "🪨 CLIPPED A GRANITE BOULDER! READ YOUR LINE & CARVE THROUGH THE CHUTE!",
+          );
+          break;
+        }
+      }
+    }
+  }
+
+  // ── E2. Trees ───────────────────────────────────────────────────────────
   if (ridingActive && !s.onRail) {
     for (const t of world.trees) {
       const dz = Math.abs(t.z - s.z);

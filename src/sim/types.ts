@@ -1,6 +1,8 @@
 export type Discipline = "ski" | "snowboard";
 
-export type MountainPresetId = "bluebird" | "powder" | "moguls" | "alpenglow" | "blizzard";
+export type RideStyle = "all_mountain" | "chutes" | "arcade";
+
+export type MountainPresetId = "bluebird" | "moguls" | "chutes" | "powder" | "alpenglow" | "blizzard";
 
 export type CameraMode = "chase" | "wide" | "pov";
 
@@ -139,6 +141,26 @@ export interface ControlInput {
   jumpTriggerCount: number;
 }
 
+export interface RockObstacle {
+  id: number;
+  x: number;
+  z: number;
+  y: number;
+  rx: number; // half-width X
+  ry: number; // height Y
+  rz: number; // half-depth Z
+  rotY: number;
+  snowCap: boolean;
+}
+
+export interface RockChute {
+  id: number;
+  x: number; // center of navigable snow corridor
+  z: number;
+  width: number; // corridor width between rock walls
+  passed: boolean;
+}
+
 export interface TreeObstacle {
   id: number;
   x: number;
@@ -270,6 +292,8 @@ export interface RunScoreBreakdown {
   perfectBoosts: number;
   bestStreak: number;
   gatesCleared: number;
+  chutesThreaded: number;
+  shapedTurns: number;
   railsGrinded: number;
   grabsLanded: number;
   jerrysBonked: number;
@@ -374,8 +398,14 @@ export interface SnowSimState {
   // Crash / Wipeout
   wipeoutTimer: number;
   wipeoutDuration: number;
-  wipeoutCause: "none" | "tree" | "jerry" | "bear" | "gate" | "landing" | "mogul";
+  wipeoutCause: "none" | "tree" | "rock" | "jerry" | "bear" | "gate" | "landing" | "mogul";
   crashes: number;
+
+  // Technical Line-Finding & Fall-Line Carve Control
+  rideStyle: RideStyle;
+  overSpeedChatter: number; // 0..1 edge chatter when straight-lining too fast in All-Mountain / Chutes
+  carvePeakHeading: number; // tracks shaped C-turn arc amplitude
+  lineControlState: "controlled" | "charging" | "too_hot";
 
   // Mogul Bumps Groove System
   mogulGroove: number; // 0..1 locked-in zipper-line rhythm!
@@ -397,6 +427,8 @@ export interface SnowSimState {
   bestScore: number;
   perfectBoosts: number;
   gatesCleared: number;
+  chutesThreaded: number;
+  shapedTurns: number;
   railsGrinded: number;
   grabsLanded: number;
   jerrysBonked: number;

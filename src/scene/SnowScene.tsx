@@ -9,6 +9,7 @@ import type {
   GearConfig,
   GraphicsQuality,
   MountainConfig,
+  RideStyle,
   SnowSimState,
 } from "../sim/types";
 import { MOUNTAIN_PRESETS } from "../sim/mountainPresets";
@@ -23,6 +24,7 @@ import { MountainEntities } from "./MountainEntities";
 interface SnowSceneProps {
   mountain: MountainConfig;
   gear: GearConfig;
+  rideStyle: RideStyle;
   cameraMode: CameraMode;
   difficulty: Difficulty;
   graphicsQuality: GraphicsQuality;
@@ -142,6 +144,7 @@ const expDamp = (lambda: number, dt: number) => 1 - Math.exp(-lambda * dt);
 function SimulationRig({
   mountain,
   gear,
+  rideStyle,
   cameraMode,
   difficulty,
   simPaused = false,
@@ -210,6 +213,7 @@ function SimulationRig({
         gear,
         difficulty,
         simCtxRef.current,
+        rideStyle,
       );
     }
 
@@ -234,21 +238,23 @@ function SimulationRig({
       );
     } else {
       // Dynamic Downhill Chase or Wide Alpine Camera
+      // In Technical All-Mountain & Chutes styles, elevate sightline slightly so you can read chutes & troughs 2-3 turns ahead!
       const isWide = cameraMode === "wide";
-      const backDist = (isWide ? 14.5 : 8.6) + Math.min(3.2, s.speedMs * 0.09);
-      const camHeight = isWide ? 6.8 : 4.2;
-      const camAzimuth = s.headingRad * 0.42 + yaw;
+      const isTech = rideStyle !== "arcade";
+      const backDist = (isWide ? 14.5 : isTech ? 9.4 : 8.6) + Math.min(3.0, s.speedMs * 0.08);
+      const camHeight = isWide ? 6.8 : isTech ? 5.25 : 4.2;
+      const camAzimuth = s.headingRad * (isTech ? 0.28 : 0.42) + yaw;
 
       const camX = s.x - Math.sin(camAzimuth) * backDist;
       const camZ = s.z + Math.cos(camAzimuth) * backDist;
       const camGroundY = sampleMountainHeight(camX, camZ, mountain, simCtxRef.current.world.kickers);
-      const camY = Math.max(camGroundY + 2.2, riderY + camHeight + pitch * 8);
+      const camY = Math.max(camGroundY + 2.4, riderY + camHeight + pitch * 8);
 
       desiredPos.set(camX, camY, camZ);
       desiredLook.set(
-        s.x + Math.sin(s.headingRad) * 9.5,
-        riderY + 1.0 - 2.1,
-        s.z - Math.cos(s.headingRad) * 14.5,
+        s.x + Math.sin(s.headingRad) * (isTech ? 11.5 : 9.5),
+        riderY + 0.6 - (isTech ? 3.2 : 2.1),
+        s.z - Math.cos(s.headingRad) * (isTech ? 18.5 : 14.5),
       );
     }
 
@@ -376,6 +382,7 @@ function SceneBridge() {
       <SimulationRig
         mountain={props.mountain}
         gear={props.gear}
+        rideStyle={props.rideStyle}
         cameraMode={props.cameraMode}
         difficulty={props.difficulty}
         simPaused={props.simPaused}
