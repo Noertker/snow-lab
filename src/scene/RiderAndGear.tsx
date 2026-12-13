@@ -214,14 +214,16 @@ export function RiderAndGear({
           s.activeGrab === "method" ? 0.58 : s.activeGrab === "japan" ? -0.45 : 0;
 
         rootRef.current.rotation.y = -s.headingRad + s.airSpinRad + speedCheckYaw + railYaw;
-        rootRef.current.rotation.x = s.pitchRad + s.airPitchTweak;
+        const chatterPitch = s.bumpChatter > 0.15 ? Math.sin(t * 28) * s.bumpChatter * 0.16 : 0;
+        const chatterRoll = s.bumpChatter > 0.15 ? Math.cos(t * 24) * s.bumpChatter * 0.14 : 0;
+        rootRef.current.rotation.x = s.pitchRad + s.airPitchTweak + chatterPitch;
         rootRef.current.rotation.z =
-          -s.rollRad - s.speedCheckBlend * s.speedCheckDir * 0.36 + grabMethodRoll;
+          -s.rollRad - s.speedCheckBlend * s.speedCheckDir * 0.36 + grabMethodRoll + chatterRoll;
       }
     }
 
-    // ── Articulated Rider Stance, Crouch Pump, Pole Plant, Grabs & Rail Balance ──
-    const crouch = s.crouchDepth;
+    // ── Articulated Rider Stance, Crouch Pump, Mogul Knee Absorption, Pole Plant & Grabs ──
+    const crouch = Math.min(1, s.crouchDepth + s.mogulAbsorbPose * 0.58);
     const pumpBounce = Math.sin(s.pumpPulse * Math.PI) * 0.22;
     const isGrabbing = s.activeGrab !== "none";
     const seatDip = isLiftRide ? 0.32 : 0;

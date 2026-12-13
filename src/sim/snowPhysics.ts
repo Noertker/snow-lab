@@ -188,6 +188,12 @@ export function createInitialSnowState(
     wipeoutCause: "none",
     crashes: 0,
 
+    mogulGroove: 0,
+    bumpChatter: 0,
+    mogulAbsorbPose: 0,
+    inMogulGroove: false,
+    mogulGrooveSec: 0,
+
     bearThreat: 0,
     nearestBearDistM: 999,
 
@@ -509,13 +515,18 @@ export function stepSnowPhysics(
 
     if (s.liftProgress >= 1) {
       s.phase = "riding";
+      const isMogulRun = (config.mogulIntensity ?? 0) >= 0.5;
       setBanner(
         s,
-        s.discipline === "ski"
-          ? "🎿 DROP IN! CARVE GATES, HIT RAILS & POLE PLANT [SPACE]"
-          : "🏂 DROP IN! CARVE GATES, HIT RAILS & CROUCH PUMP [SPACE]",
+        isMogulRun
+          ? s.discipline === "ski"
+            ? "⛰️ MOGUL BUMPS! CARVE TROUGHS & POLE PLANT [SPACE] TO FIND YOUR GROOVE!"
+            : "⛰️ MOGUL BUMPS! CARVE TROUGHS & CROUCH ABSORB [SPACE] TO FIND YOUR GROOVE!"
+          : s.discipline === "ski"
+            ? "🎿 DROP IN! CARVE GATES, HIT RAILS & POLE PLANT [SPACE]"
+            : "🏂 DROP IN! CARVE GATES, HIT RAILS & CROUCH PUMP [SPACE]",
         "boost",
-        2.2,
+        2.5,
       );
     }
     return s;
@@ -719,9 +730,15 @@ export function stepSnowPhysics(
 
   if (switchedTurn) {
     s.polePlantWindowSec = 0.44;
+    // Rhythmic edge-to-edge turn transitions in the mogul troughs build your Bump Groove!
+    if (terrain.mogulMask > 0.22 && s.airHeightM <= 0.15) {
+      const troughBonus = terrain.mogulPhase < 0.25 ? 0.16 : 0.08;
+      s.mogulGroove = clamp(s.mogulGroove + troughBonus * terrain.mogulMask, 0, 1);
+      s.bumpChatter = Math.max(0, s.bumpChatter - 0.22);
+    }
     if (isSki && s.polePlantPreBufferSec > 0 && s.airHeightM <= 0.15) {
       s.polePlantPreBufferSec = 0;
-      triggerSkiPolePlantBoost(s, ctx, steerInput > 0 ? 1 : -1, true, handling);
+      triggerSkiPolePlantBoost(s, ctx, steerInput > 0 ? 1 : -1, true, handling, terrain.mogulMask);
     }
   }
 
@@ -754,7 +771,7 @@ export function stepSnowPhysics(
 
         if (inInitiationWindow || isTransitioningEdge) {
           s.polePlantWindowSec = 0;
-          triggerSkiPolePlantBoost(s, ctx, plantSide, true, handling);
+          triggerSkiPolePlantBoost(s, ctx, plantSide, true, handling, terrain.mogulMask);
         } else if (isLoadedCarve) {
           s.polePlantPreBufferSec = 0.48;
           s.polePlantTimer = 0.32;
@@ -786,7 +803,7 @@ export function stepSnowPhysics(
         s.crouchCharge = Math.min(1.0, s.crouchCharge + dt * chargeRate);
       } else {
         if (spaceReleased && s.crouchCharge >= 0.18) {
-          triggerBoardCrouchPumpBoost(s, ctx, terrain.rollerCompression, handling);
+          triggerBoardCrouchPumpBoost(s, ctx, terrain.rollerCompression, handling, terrain.mogulMask);
         }
         s.crouchDepth += ((tucking ? 0.45 : speedChecking ? 0.4 : 0) - s.crouchDepth) * expDamp(10, dt);
         s.crouchCharge = Math.max(0, s.crouchCharge - dt * 3.5);
@@ -812,9 +829,92 @@ export function stepSnowPhysics(
     }
   }
 
+  // ── 4E-MOGUL. BUMP GROOVE, KNEE ABSORPTION & MOGUL BUCKING! ────────────
+  const onMoguls = terrain.mogulMask > 0.22 && !isAirborne && !s.onRail;
+  if (onMoguls) {
+    const carving = Math.abs(s.edgeLean) > 0.26;
+    const absorbing = s.crouchDepth > 0.32 || s.polePlantTimer > 0 || s.speedCheckBlend > 0.22 || s.boostTimer > 0;
+    const inTrough = terrain.mogulPhase < 0.15;
+    const onCrest = terrain.mogulPhase > 0.36;
+    const controlledSpeed = s.speedMs >= 7.5 && s.speedMs <= 21.5;
+
+    // Knee suspension compresses smoothly over bump crests and extends into troughs when absorbing or in groove!
+    const targetAbsorb =
+      s.inMogulGroove || absorbing || carving
+        ? clamp((terrain.mogulPhase + 0.85) * 0.55, 0, 1) * terrain.mogulMask
+        : 0;
+    s.mogulAbsorbPose += (targetAbsorb - s.mogulAbsorbPose) * expDamp(14, dt);
+
+    if ((carving && inTrough) || (absorbing && controlledSpeed)) {
+      const grooveGain = (inTrough ? 0.22 : 0.12) * (absorbing ? 1.35 : 1.0) * terrain.mogulMask;
+      s.mogulGroove = clamp(s.mogulGroove + grooveGain * dt, 0, 1);
+      s.bumpChatter = Math.max(0, s.bumpChatter - dt * 0.55);
+    } else if (onCrest && s.speedMs > 13.8 && !absorbing && !s.inMogulGroove) {
+      // Blasting stiff-legged straight over mogul crests bucks you & builds chatter!
+      const overSpeed = Math.max(0, s.speedMs - 13.5);
+      const chatterRate = (0.58 + overSpeed * 0.085) * terrain.mogulMask;
+      s.bumpChatter = clamp(s.bumpChatter + chatterRate * dt, 0, 1.15);
+      s.mogulGroove = Math.max(0, s.mogulGroove - dt * 0.35);
+
+      // Rough mini-buck off a steep mogul crest when going way too fast & stiff!
+      if (s.speedMs > 18.8 && terrain.mogulPhase > 0.58 && s.airCooldown <= 0 && !carving) {
+        s.airVy = 2.5 + Math.min(1.4, overSpeed * 0.12);
+        s.airHeightM = 0.08;
+        s.airPeakHeightM = 0.08;
+        s.airSpinRad = (Math.sin(simTime * 17) >= 0 ? 1 : -1) * 0.32;
+        s.airSpinTotalRad = 0;
+        s.wasAirborne = true;
+        setBanner(s, "⚠️ BUCKED BY A BUMP! SPEED CHECK [↓] & CARVE TROUGHS!", "warn", 1.15);
+      }
+
+      if (s.bumpChatter >= 1.0) {
+        s.bumpChatter = 0;
+        s.mogulGroove = 0;
+        triggerWipeout(
+          s,
+          ctx,
+          "mogul",
+          difficulty,
+          "⛰️ BUCKED BY THE MOGULS! SPEED CHECK [↓], CARVE TROUGHS & ABSORB [SPACE]!",
+        );
+      }
+    } else {
+      // Gentle decay when coasting flat without rhythm
+      s.mogulGroove = Math.max(0, s.mogulGroove - dt * 0.08);
+      s.bumpChatter = Math.max(0, s.bumpChatter - dt * 0.28);
+    }
+
+    const wasGrooved = s.inMogulGroove;
+    s.inMogulGroove = s.mogulGroove >= 0.62;
+    if (s.inMogulGroove) {
+      s.mogulGrooveSec += dt;
+      // Smooth steady Bump Groove flow points & rhythmic suspension glide!
+      awardPoints(s, dt * 78, true);
+      if (!wasGrooved) {
+        setBanner(
+          s,
+          "⛰️ LOCKED IN THE BUMP GROOVE! FLOWING THE ZIPPER LINE!",
+          "boost",
+          1.6,
+          "Keep carving troughs & absorbing crests to hold your groove!",
+        );
+      }
+    }
+  } else {
+    s.mogulAbsorbPose += (0 - s.mogulAbsorbPose) * expDamp(10, dt);
+    s.bumpChatter = Math.max(0, s.bumpChatter - dt * 0.6);
+    if ((config.mogulIntensity ?? 0) < 0.2) {
+      s.mogulGroove = 0;
+      s.inMogulGroove = false;
+    }
+  }
+
   // ── 4E. EDGE CARVING, SPEED, AND GRAVITY (WITH SHAPE MODIFIERS!) ────────
+  const grooveAgility = s.inMogulGroove ? 1.2 : 1.0;
   const edgeResponsiveness =
-    (isSki ? 7.8 + gear.edgeStiffness * 3.5 : 6.2 + gear.edgeStiffness * 2.8) * handling.carveTurnMult;
+    (isSki ? 7.8 + gear.edgeStiffness * 3.5 : 6.2 + gear.edgeStiffness * 2.8) *
+    handling.carveTurnMult *
+    grooveAgility;
   const targetEdge = steerInput !== 0 ? steerInput : 0;
   s.edgeLean += (targetEdge - s.edgeLean) * expDamp(edgeResponsiveness, dt);
 
@@ -824,6 +924,7 @@ export function stepSnowPhysics(
     (isSki ? 1.82 : 1.64) *
     (0.82 + gear.edgeStiffness * 0.34) *
     handling.carveTurnMult *
+    grooveAgility *
     (1 - s.speedCheckBlend * 0.25);
 
   if (!isAirborne) {
@@ -855,11 +956,15 @@ export function stepSnowPhysics(
   // Crisp, responsive Speed Check / Hockey-Stop braking!
   const brakeDrag = s.speedCheckBlend * 2.75 * handling.brakeGripMult;
 
+  // Slight extra bump-chatter drag when out of groove, vs smooth butter glide when locked in groove!
+  const mogulDrag =
+    onMoguls && !s.inMogulGroove ? s.bumpChatter * 0.28 : 0;
   const targetSpeedDelta =
     (slopeAccel +
       boostAccel +
       tuckAccel -
-      s.speedMs * (snowDrag * s.speedMs * 0.12 + aeroDrag * s.speedMs * 0.08 + carveDrag + brakeDrag)) *
+      s.speedMs *
+        (snowDrag * s.speedMs * 0.12 + aeroDrag * s.speedMs * 0.08 + carveDrag + brakeDrag + mogulDrag)) *
     dt;
 
   // Matching top-speed ceiling so Ski Pole Plant & Snowboard Crouch Pump feel equally fast!
@@ -1037,6 +1142,7 @@ function triggerSkiPolePlantBoost(
   plantSide: -1 | 1,
   perfect: boolean,
   handling: GearHandlingProfile,
+  mogulMask = 0,
 ) {
   s.polePlantTimer = 0.38;
   s.polePlantSide = plantSide;
@@ -1045,6 +1151,11 @@ function triggerSkiPolePlantBoost(
   const sideZ = Math.sin(s.headingRad) * plantSide * 0.78;
   s.polePlantPos = [s.x + sideX, s.y, s.z + sideZ];
   spawnBurst(ctx, s.x + sideX, s.y + 0.15, s.z + sideZ, "#7dd3fc", 0.9);
+
+  if (mogulMask > 0.2) {
+    s.mogulGroove = clamp(s.mogulGroove + 0.26 * mogulMask, 0, 1);
+    s.bumpChatter = Math.max(0, s.bumpChatter - 0.45);
+  }
 
   s.flowStreak = Math.min(MAX_FLOW_STREAK, s.flowStreak + 1);
   if (s.flowStreak > s.bestStreak) s.bestStreak = s.flowStreak;
@@ -1066,10 +1177,14 @@ function triggerSkiPolePlantBoost(
   awardPoints(s, pts, true);
   setBanner(
     s,
-    `⚡ PERFECT POLE PLANT ×${s.flowStreak}! +${pts}`,
+    mogulMask > 0.25
+      ? `⛰️ MOGUL POLE PLANT ×${s.flowStreak}! +${pts}`
+      : `⚡ PERFECT POLE PLANT ×${s.flowStreak}! +${pts}`,
     "boost",
     1.25,
-    "Chain pole plants for speed — score big on Gates, Rails, Jumps & Jerrys!",
+    mogulMask > 0.25
+      ? "Absorb the crests & plant into the troughs to lock your Bump Groove!"
+      : "Chain pole plants for speed — score big on Gates, Rails, Jumps & Jerrys!",
   );
 }
 
@@ -1078,13 +1193,19 @@ function triggerBoardCrouchPumpBoost(
   ctx: SnowSimContext,
   rollerCompression: number,
   handling: GearHandlingProfile,
+  mogulMask = 0,
 ) {
   const charge = s.crouchCharge;
   const isRoller = rollerCompression > 0.52;
-  const isFullPump = charge >= 0.45 || isRoller;
+  const isFullPump = charge >= 0.45 || isRoller || mogulMask > 0.25;
 
   s.pumpPulse = 1.0;
   s.crouchCharge = 0;
+
+  if (mogulMask > 0.2) {
+    s.mogulGroove = clamp(s.mogulGroove + (0.18 + charge * 0.14) * mogulMask, 0, 1);
+    s.bumpChatter = Math.max(0, s.bumpChatter - 0.45);
+  }
 
   if (isFullPump) {
     s.flowStreak = Math.min(MAX_FLOW_STREAK, s.flowStreak + 1);
@@ -1116,14 +1237,18 @@ function triggerBoardCrouchPumpBoost(
   awardPoints(s, pts, true);
   setBanner(
     s,
-    isRoller
-      ? `🔥 ROLLER CROUCH PUMP ×${Math.max(1, s.flowStreak)}! +${pts}`
-      : isFullPump
-        ? `⚡ CAMBER PUMP BOOST ×${Math.max(1, s.flowStreak)}! +${pts}`
-        : `🏂 MINI PUMP! +${pts}`,
+    mogulMask > 0.25
+      ? `⛰️ MOGUL ABSORB PUMP ×${Math.max(1, s.flowStreak)}! +${pts}`
+      : isRoller
+        ? `🔥 ROLLER CROUCH PUMP ×${Math.max(1, s.flowStreak)}! +${pts}`
+        : isFullPump
+          ? `⚡ CAMBER PUMP BOOST ×${Math.max(1, s.flowStreak)}! +${pts}`
+          : `🏂 MINI PUMP! +${pts}`,
     "boost",
     1.25,
-    "Hold & release SPACE for full Pole-Plant-equivalent speed boost!",
+    mogulMask > 0.25
+      ? "Crouch-absorb over mogul crests & extend into troughs to hold your Bump Groove!"
+      : "Hold & release SPACE for full Pole-Plant-equivalent speed boost!",
   );
 }
 

@@ -514,12 +514,21 @@ body,
 }
 
 /* ── Snowball Power-Up & Frost Immunity Strip ───────────────────────── */
-.snowball-strip {
+.snowball-strip,
+.groove-strip {
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding-top: 6px;
   border-top: 1px solid #dbeaf7;
+}
+
+.groove-label {
+  color: #0369a1;
+}
+
+.groove-locked .groove-label {
+  color: #059669;
 }
 
 .snowball-strip-top {
@@ -864,7 +873,7 @@ body,
 
 .spot-preset-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(122px, 1fr));
   gap: 7px;
 }
 

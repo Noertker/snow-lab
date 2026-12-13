@@ -1,6 +1,6 @@
 export type Discipline = "ski" | "snowboard";
 
-export type MountainPresetId = "bluebird" | "powder" | "alpenglow" | "blizzard";
+export type MountainPresetId = "bluebird" | "powder" | "moguls" | "alpenglow" | "blizzard";
 
 export type CameraMode = "chase" | "wide" | "pov";
 
@@ -66,6 +66,8 @@ export interface MountainConfig {
   slopeDeg: number;
   /** Snow softness / powder depth 0 (crisp corduroy) .. 1 (deep blower pow) */
   powderDepth: number;
+  /** Mogul bump field intensity 0 (groomed) .. 1 (full zipper-line bumps run!) */
+  mogulIntensity: number;
   /** Tree density multiplier (0.5 - 1.5) */
   treeDensity: number;
   /** Jerry density multiplier (0.4 - 1.6) */
@@ -372,8 +374,15 @@ export interface SnowSimState {
   // Crash / Wipeout
   wipeoutTimer: number;
   wipeoutDuration: number;
-  wipeoutCause: "none" | "tree" | "jerry" | "bear" | "gate" | "landing";
+  wipeoutCause: "none" | "tree" | "jerry" | "bear" | "gate" | "landing" | "mogul";
   crashes: number;
+
+  // Mogul Bumps Groove System
+  mogulGroove: number; // 0..1 locked-in zipper-line rhythm!
+  bumpChatter: number; // 0..1 instability from hitting crests unabsorbed
+  mogulAbsorbPose: number; // 0..1 knee-absorption suspension animation
+  inMogulGroove: boolean;
+  mogulGrooveSec: number;
 
   // Bear Proximity Alert
   bearThreat: number;

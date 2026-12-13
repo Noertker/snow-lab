@@ -44,7 +44,7 @@ const DEFAULT_GEAR: GearConfig = {
 };
 
 const CAMERA_CYCLE: CameraMode[] = ["chase", "wide", "pov"];
-const COMP_ROTATION: MountainPresetId[] = ["bluebird", "powder", "alpenglow"];
+const COMP_ROTATION: MountainPresetId[] = ["bluebird", "moguls", "powder"];
 
 export function App() {
   const [mountain, setMountain] = useState<MountainConfig>(DEFAULT_MOUNTAIN);
@@ -118,8 +118,8 @@ export function App() {
     [mountain, gear.discipline],
   );
 
-  // Rebuild mountain world cleanly whenever density/slope/preset sliders change
-  const worldKey = `${mountain.preset}|${mountain.slopeDeg}|${mountain.treeDensity}|${mountain.jerryDensity}|${mountain.bearActivity}`;
+  // Rebuild mountain world cleanly whenever density/slope/mogul/preset sliders change
+  const worldKey = `${mountain.preset}|${mountain.slopeDeg}|${mountain.mogulIntensity}|${mountain.treeDensity}|${mountain.jerryDensity}|${mountain.bearActivity}`;
   const prevWorldKeyRef = useRef(worldKey);
   useEffect(() => {
     if (prevWorldKeyRef.current !== worldKey) {

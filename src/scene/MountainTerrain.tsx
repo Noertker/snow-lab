@@ -39,10 +39,11 @@ export function MountainTerrain({
 }: MountainTerrainProps) {
   const preset = MOUNTAIN_PRESETS[config.preset];
 
-  // ── 1. Displaced Alpine Snow Terrain Geometry with Groomed Corduroy & Glade Shading ──
+  // ── 1. Displaced Alpine Snow Terrain Geometry with Groomed Corduroy & Sculpted Moguls ──
   const terrainGeo = useMemo(() => {
-    const segX = graphicsQuality === "high" ? 96 : 64;
-    const segZ = graphicsQuality === "high" ? 260 : 170;
+    const hasMoguls = (config.mogulIntensity ?? 0) > 0.15;
+    const segX = graphicsQuality === "high" ? (hasMoguls ? 116 : 96) : hasMoguls ? 82 : 64;
+    const segZ = graphicsQuality === "high" ? (hasMoguls ? 360 : 260) : hasMoguls ? 240 : 170;
     const minX = -112;
     const maxX = 112;
     const maxZ = 50;
@@ -56,6 +57,7 @@ export function MountainTerrain({
     const snowBase = new Color(preset.sky.snowTint);
     const shadowCol = new Color(preset.sky.shadowTint);
     const groomCol = new Color(preset.sky.snowTint).lerp(new Color("#ffffff"), 0.35);
+    const mogulTroughCol = new Color("#8abce2");
     const rockCol = new Color("#556475");
     const liftLaneCol = new Color("#bae6fd");
     const tmp = new Color();
@@ -76,15 +78,26 @@ export function MountainTerrain({
         positions[ptr * 3 + 1] = y;
         positions[ptr * 3 + 2] = z;
 
-        // Subtle corduroy stripes in groomed center, soft blue-tinted snow in shadows & powder flanks
+        // Subtle corduroy stripes in groomed center, sculpted blue troughs & bright crests on moguls!
         const distCenter = Math.abs(x - centerX);
-        const isGroomed = distCenter < 20 && z < 18 && z > BASE_LIFT_Z - 15;
+        const isGroomed = distCenter < 20 && z < 18 && z > BASE_LIFT_Z - 15 && sample.mogulMask < 0.25;
         const corduroy = isGroomed ? Math.sin((x - centerX) * 2.4) * 0.035 : 0;
-        const sunShade = Math.max(0, Math.min(1, sample.nx * 0.42 + sample.ny * 0.72));
+        const sunShade = Math.max(0, Math.min(1, sample.nx * 0.45 + sample.ny * 0.72));
 
-        tmp.copy(shadowCol).lerp(isGroomed ? groomCol : snowBase, 0.48 + sunShade * 0.52);
+        tmp.copy(shadowCol).lerp(isGroomed ? groomCol : snowBase, 0.46 + sunShade * 0.54);
         if (corduroy > 0) {
           tmp.offsetHSL(0, 0, corduroy);
+        }
+
+        // High-readability mogul crest-vs-trough shading so players can visually read the zipper-line groove!
+        if (sample.mogulMask > 0.08) {
+          const troughDepth = Math.max(0, -sample.mogulPhase) * sample.mogulMask;
+          const crestTop = Math.max(0, sample.mogulPhase) * sample.mogulMask;
+          if (troughDepth > 0.04) {
+            tmp.lerp(mogulTroughCol, troughDepth * 0.46);
+          } else if (crestTop > 0.04) {
+            tmp.lerp(new Color("#ffffff"), crestTop * 0.32);
+          }
         }
 
         // Gentle exposed alpine granite accents on outer flanks (no grid banding)

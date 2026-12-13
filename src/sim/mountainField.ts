@@ -28,6 +28,10 @@ export interface TerrainSample {
   rollerCompression: number;
   powderMask: number;
   kickerSlopeBoost: number;
+  /** -1 = deep mogul trough groove, +1 = top of mogul bump crest */
+  mogulPhase: number;
+  /** 0..1 active mogul bump field strength at this location */
+  mogulMask: number;
 }
 
 export interface MountainWorld {
@@ -121,6 +125,38 @@ function sampleKickerOffset(x: number, z: number, kickers: KickerRamp[]): { dy: 
   return { dy: maxDy, lip: maxLip };
 }
 
+function sampleMogulWave(
+  x: number,
+  z: number,
+  centerX: number,
+  runMask: number,
+  config: MountainConfig,
+): { dy: number; phase: number; mask: number } {
+  const intensity = config.mogulIntensity ?? 0;
+  if (intensity <= 0.02 || runMask <= 0.01) {
+    return { dy: 0, phase: 0, mask: 0 };
+  }
+  const relX = x - centerX;
+  const corridorMask = 1 - smoothstep(26, 40, Math.abs(relX));
+  const mask = runMask * corridorMask * intensity;
+  if (mask <= 0.01) {
+    return { dy: 0, phase: 0, mask: 0 };
+  }
+
+  // Authentic staggered checkerboard mogul field with diagonal zipper-line troughs!
+  // Downhill bump spacing ~10.4m, lateral spacing ~6.6m with gentle organic wander
+  const wx = relX * 0.94 + Math.sin(z * 0.045) * 0.65;
+  const wz = z * 0.60 + Math.cos(relX * 0.14) * 0.42;
+  const primary = Math.sin(wx) * Math.cos(wz);
+  const secondary = Math.cos(wx * 0.52 + wz * 0.85) * 0.28;
+  const raw = Math.max(-1, Math.min(1, primary * 0.86 + secondary));
+
+  // Rounded pillow crests + carved trough grooves
+  const crestShape = raw >= 0 ? Math.pow(raw, 0.82) : -Math.pow(-raw, 1.15);
+  const dy = crestShape * 0.64 * mask;
+  return { dy, phase: raw, mask };
+}
+
 /**
  * Pure analytical mountain height Y at world (x, z).
  * Downhill is -Z: summit at z = +24 is highest, base plaza at z = -1140 is near Y = 0.
@@ -166,8 +202,11 @@ export function sampleMountainHeight(
     runMask;
 
   const kicker = sampleKickerOffset(x, clampedZ, kickers);
+  const mogul = sampleMogulWave(x, clampedZ, centerX, runMask, config);
+  // Flatten moguls smoothly right on top of sculpted kicker ramps
+  const mogulEffective = kicker.dy > 0.12 ? mogul.dy * Math.max(0, 1 - kicker.dy * 0.9) : mogul.dy;
 
-  return baseDrop + rollers + softBowl + mountainWalls + undulation + kicker.dy;
+  return baseDrop + rollers + softBowl + mountainWalls + undulation + kicker.dy + mogulEffective;
 }
 
 export function sampleMountain(
@@ -203,6 +242,8 @@ export function sampleMountain(
   );
 
   const kicker = sampleKickerOffset(x, z, kickers);
+  const runMask = smoothstep(8, -22, z) * smoothstep(-1118, -1065, z);
+  const mogul = sampleMogulWave(x, z, centerX, runMask, config);
 
   return {
     height: h,
@@ -213,6 +254,8 @@ export function sampleMountain(
     rollerCompression,
     powderMask,
     kickerSlopeBoost: kicker.lip,
+    mogulPhase: mogul.phase,
+    mogulMask: mogul.mask,
   };
 }
 

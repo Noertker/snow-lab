@@ -350,6 +350,21 @@ export function HudOverlay({
 
             <div className="control-row">
               <label>
+                <span>⛰️ Mogul Bump Field</span>
+                <strong>{Math.round((mountain.mogulIntensity ?? 0) * 100)}%</strong>
+              </label>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={mountain.mogulIntensity ?? 0}
+                onChange={(e) => setMountain((m) => ({ ...m, mogulIntensity: Number(e.target.value) }))}
+              />
+            </div>
+
+            <div className="control-row">
+              <label>
                 <span>Tree Glade Density</span>
                 <strong>{Math.round(mountain.treeDensity * 100)}%</strong>
               </label>
@@ -756,6 +771,42 @@ export function HudOverlay({
               </div>
             </div>
           </div>
+
+          {/* Live Mogul Bump Groove Meter (shown automatically on Bump Runs!) */}
+          {(mountain.mogulIntensity ?? 0) > 0.22 && (
+            <div className={`groove-strip ${hudState.inMogulGroove ? "groove-locked" : ""}`}>
+              <div className="snowball-strip-top">
+                <span className="groove-label">
+                  {hudState.bumpChatter > 0.42
+                    ? "⚠️ GETTING BUCKED! SPEED CHECK [↓] & ABSORB [SPACE]"
+                    : hudState.inMogulGroove
+                      ? `⛰️ IN THE BUMP GROOVE! (${hudState.mogulGrooveSec.toFixed(1)}s FLOW)`
+                      : "⛰️ FIND YOUR BUMP GROOVE — CARVE TROUGHS & ABSORB [SPACE]"}
+                </span>
+                <span className="snowball-pts">
+                  {hudState.bumpChatter > 0.42
+                    ? `Chatter ${Math.round(hudState.bumpChatter * 100)}%`
+                    : `Groove ${Math.round(hudState.mogulGroove * 100)}%`}
+                </span>
+              </div>
+              <div className="snowball-track">
+                <div
+                  className={`snowball-fill ${
+                    hudState.bumpChatter > 0.42
+                      ? "fill-warn"
+                      : hudState.inMogulGroove
+                        ? "fill-emerald"
+                        : "fill-cyan"
+                  }`}
+                  style={{
+                    width: `${Math.round(
+                      (hudState.bumpChatter > 0.42 ? hudState.bumpChatter : hudState.mogulGroove) * 100,
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
 
           {/* Snowball Power-Up & Frost Immunity Strip */}
           <div className={`snowball-strip ${immunityActive ? "snowball-shield-active" : ""}`}>
