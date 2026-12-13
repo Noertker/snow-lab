@@ -431,15 +431,14 @@ export function generateParkCourse(): {
     gapM: number;
     landingLenM: number;
   }[] = [
-    { z: -70, offsetX: -5, width: 9.0, length: 9.8, height: 1.55, gapM: 9.0, landingLenM: 16.0 },
-    { z: -175, offsetX: 5, width: 9.4, length: 10.4, height: 1.75, gapM: 10.5, landingLenM: 17.5 },
-    { z: -285, offsetX: -7, width: 9.8, length: 10.8, height: 1.9, gapM: 11.5, landingLenM: 18.0 },
-    { z: -395, offsetX: 6, width: 9.4, length: 10.4, height: 1.8, gapM: 11.0, landingLenM: 17.5 },
-    { z: -505, offsetX: -6, width: 10.2, length: 11.2, height: 2.0, gapM: 12.0, landingLenM: 19.0 },
-    { z: -618, offsetX: 4, width: 9.6, length: 10.6, height: 1.85, gapM: 11.0, landingLenM: 18.0 },
-    { z: -730, offsetX: -8, width: 10.4, length: 11.4, height: 2.05, gapM: 12.5, landingLenM: 19.0 },
-    { z: -842, offsetX: 6, width: 9.8, length: 10.8, height: 1.9, gapM: 11.5, landingLenM: 18.0 },
-    { z: -952, offsetX: -4, width: 10.6, length: 11.5, height: 2.1, gapM: 12.5, landingLenM: 19.0 },
+    { z: -65, offsetX: -5, width: 11.2, length: 13.0, height: 2.8, gapM: 18.0, landingLenM: 25.0 },
+    { z: -185, offsetX: 5, width: 11.6, length: 14.0, height: 3.15, gapM: 20.5, landingLenM: 26.0 },
+    { z: -310, offsetX: -6, width: 12.0, length: 14.8, height: 3.4, gapM: 22.0, landingLenM: 27.0 },
+    { z: -435, offsetX: 6, width: 11.8, length: 14.5, height: 3.3, gapM: 21.5, landingLenM: 26.0 },
+    { z: -560, offsetX: -6, width: 12.4, length: 15.4, height: 3.6, gapM: 23.5, landingLenM: 28.0 },
+    { z: -688, offsetX: 5, width: 12.0, length: 15.0, height: 3.45, gapM: 22.5, landingLenM: 27.0 },
+    { z: -815, offsetX: -7, width: 12.6, length: 15.8, height: 3.75, gapM: 24.5, landingLenM: 28.0 },
+    { z: -942, offsetX: 4, width: 12.8, length: 16.0, height: 3.85, gapM: 25.0, landingLenM: 28.0 },
   ];
 
   const kickers: KickerRamp[] = jumpSpecs.map((js, idx) => {

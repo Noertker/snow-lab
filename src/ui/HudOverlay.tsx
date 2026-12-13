@@ -140,7 +140,7 @@ export function HudOverlay({
   let leftRightText = "";
 
   if (hudState.onRail) {
-    leftLabel = "🛹 RAIL GRINDING! RELEASE [SPACE] TO POP";
+    leftLabel = "🛹 RAIL SLIDE! ←/→ TURN OFF · RELEASE [SPACE] POP";
     leftPct = Math.min(100, (hudState.railGrindPts / 700) * 100);
     leftFillClass = "fill-gold";
     leftRightText = `+${Math.round(hudState.railGrindPts)} pts`;

@@ -384,6 +384,7 @@ export interface SnowSimState {
   railTweakYaw: number; // 0 = 50-50, ±1.4 = boardslide/lipslide
   railGrindSec: number;
   railGrindPts: number;
+  railCooldown: number;
 
   // Lift unload / load sequence
   liftProgress: number; // 0..1 during lift_unload or lift_load

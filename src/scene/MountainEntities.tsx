@@ -333,8 +333,8 @@ function TexturedJumpRampMesh({
       config,
       kickers,
       cliffBands,
-      8,
-      14,
+      10,
+      18,
     );
     // Solid snow back-face skirt from takeoff lip down to landing slope so ramp never looks hollow
     const skirt = buildTerrainConformingDecal(

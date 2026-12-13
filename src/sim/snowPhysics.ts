@@ -225,6 +225,7 @@ export function createInitialSnowState(
     railTweakYaw: 0,
     railGrindSec: 0,
     railGrindPts: 0,
+    railCooldown: 0,
 
     liftProgress: 0,
     liftChairIndex: 0,
@@ -588,6 +589,7 @@ export function stepSnowPhysics(
   if (s.immunityTimer > 0) s.immunityTimer = Math.max(0, s.immunityTimer - dt);
   if (s.throwAnimTimer > 0) s.throwAnimTimer = Math.max(0, s.throwAnimTimer - dt);
   if (s.airCooldown > 0) s.airCooldown = Math.max(0, s.airCooldown - dt);
+  if (s.railCooldown > 0) s.railCooldown = Math.max(0, s.railCooldown - dt);
   if (s.lipPopBufferSec > 0) s.lipPopBufferSec = Math.max(0, s.lipPopBufferSec - dt);
   if (s.chuteExitCheckTimer > 0) s.chuteExitCheckTimer = Math.max(0, s.chuteExitCheckTimer - dt);
   if (s.flowDecayTimer > 0) {
@@ -735,92 +737,127 @@ export function stepSnowPhysics(
     launchSnowball(s, ctx);
   }
 
-  // ── 4A. PARK RAIL GRINDING MODE ─────────────────────────────────────────
+  // ── 4A. PARK RAIL SLIDING MODE (REAL BALANCE, TURN-OFF & POP-OFF!) ──────
   if (s.onRail) {
     const rail = ctx.world.rails.find((r) => r.id === s.activeRailId);
+    const edgeHalfW = rail?.style === "box" ? 0.82 : 0.56;
+    const railY = rail ? sampleRailSurfaceY(rail, s.z, config, ctx.world.kickers) : s.y;
+    const groundY = sampleMountainHeight(s.x, s.z, config, ctx.world.kickers, ctx.world.cliffBands);
+
     if (!rail || s.z <= rail.zEnd) {
-      // Smooth exit pop off the end of the rail!
+      // Smooth exit off the end of the rail (preserves current turn & spin!)
       s.onRail = false;
       s.activeRailId = -1;
-      s.airVy = 3.8;
-      s.airHeightM = Math.max(0.5, rail ? rail.heightOffset : 0.7);
+      s.railCooldown = 0.6;
+      const baseDownhillVy =
+        -Math.tan((Math.min(34, config.slopeDeg) * Math.PI) / 180) * Math.max(0, s.speedMs);
+      s.airVy = Math.max(baseDownhillVy + 2.6, -0.5);
+      s.airHeightM = Math.max(0.45, rail ? rail.heightOffset : 0.7);
+      s.airLaunchY = groundY + s.airHeightM;
       s.airPeakHeightM = s.airHeightM;
-      s.airSpinRad = 0;
+      s.airSpinRad = s.railTweakYaw * 0.25;
       s.airSpinTotalRad = 0;
       s.wasAirborne = true;
-      const finishBonus = 320 + Math.round(s.railGrindPts);
+      const finishBonus = 340 + Math.round(s.railGrindPts);
       awardPoints(s, finishBonus, true);
       if (rail && !rail.grinded) {
         rail.grinded = true;
         s.railsGrinded += 1;
       }
       spawnBurst(ctx, s.x, s.y + 0.4, s.z, rail?.color ?? "#38bdf8", 1.1);
-      const slideStyle = Math.abs(s.railTweakYaw) > 0.65 ? "BOARDSLIDE" : "50-50 GRIND";
-      setBanner(s, `🛹 CLEAN ${slideStyle}! +${finishBonus}`, "boost", 1.5);
+      setBanner(s, `🛹 CLEAN BOARDSLIDE EXIT! +${finishBonus}`, "boost", 1.45);
       s.railTweakYaw = 0;
       s.railGrindSec = 0;
       s.railGrindPts = 0;
     } else {
-      // Locked onto the rail!
+      // Dynamic rail slide: NO glued auto-lock — steering ←/→ turns your skis/board & shifts weight so you can turn right off!
       s.railGrindSec += dt;
-      s.speedMs = clamp(s.speedMs + 2.2 * dt, 11.5, 28);
+      s.speedMs = clamp(s.speedMs + 1.4 * dt, 9.5, 22);
       s.speedKmh = s.speedMs * 3.6;
       if (s.speedKmh > s.maxSpeedKmh) s.maxSpeedKmh = s.speedKmh;
-      s.x += (rail.x - s.x) * expDamp(18, dt);
+
+      // Lateral control on the rail: steering shifts your balance & lets you intentionally carve/turn off either side!
+      const lateralDriftSpeed = steerInput * 3.6 + s.headingRad * 2.2;
+      s.x += lateralDriftSpeed * dt;
       s.z -= s.speedMs * dt;
-      s.headingRad += (0 - s.headingRad) * expDamp(14, dt);
-      s.edgeLean *= 0.85;
-      s.rollRad = Math.sin(simTime * 8) * 0.08;
+      s.headingRad += (steerInput * 0.35 - s.headingRad) * expDamp(4.5, dt);
+      s.edgeLean += (steerInput - s.edgeLean) * expDamp(8, dt);
+      s.rollRad = steerInput * 0.22 + Math.sin(simTime * 7) * 0.06;
       s.speedCheckBlend = 0;
 
-      // Hold ← / → to tweak into a stylish 90° Boardslide / Lipslide!
-      const targetTweak = steerInput !== 0 ? steerInput * 1.38 : 0;
-      s.railTweakYaw += (targetTweak - s.railTweakYaw) * expDamp(11, dt);
+      // Rotating ←/→ twists your stance on the rail (switch-ups / pretzels) while keeping slide momentum
+      if (steerInput !== 0) {
+        s.railTweakYaw = clamp(s.railTweakYaw + steerInput * 2.2 * dt, -1.7, 1.7);
+      }
 
-      const railY = sampleRailSurfaceY(rail, s.z, config, ctx.world.kickers);
-      const groundY = sampleMountainHeight(s.x, s.z, config, ctx.world.kickers);
-      s.y = groundY;
-      s.airHeightM = Math.max(0.15, railY - groundY);
-      s.pitchRad = -0.22;
-      s.sprayIntensity = 0.72;
+      const nextRailY = sampleRailSurfaceY(rail, s.z, config, ctx.world.kickers);
+      const nextGroundY = sampleMountainHeight(s.x, s.z, config, ctx.world.kickers, ctx.world.cliffBands);
+      s.y = nextGroundY;
+      s.airHeightM = Math.max(0.15, nextRailY - nextGroundY);
+      s.pitchRad = -0.18;
+      s.sprayIntensity = 0.68;
 
-      const styleMult = Math.abs(s.railTweakYaw) > 0.65 ? 1.55 : 1.0;
-      s.railGrindPts += dt * 360 * styleMult;
+      const styleMult = Math.abs(s.railTweakYaw) > 0.75 ? 1.55 : 1.1;
+      s.railGrindPts += dt * 380 * styleMult;
 
       // Periodic grind spark burst!
       if (Math.floor(s.railGrindSec * 10) !== Math.floor((s.railGrindSec - dt) * 10)) {
-        spawnBurst(ctx, s.x, railY + 0.05, s.z, "#fde047", 0.35);
+        spawnBurst(ctx, s.x, nextRailY + 0.05, s.z, "#fde047", 0.35);
       }
 
-      // Hold SPACE to crouch on the rail; release SPACE (or tap A) to pop cleanly off!
+      // Hold SPACE to crouch on the rail; release SPACE (or tap A) to POP cleanly off in your turn direction!
       if (input.spaceDown) {
         s.crouchDepth += (0.88 - s.crouchDepth) * expDamp(12, dt);
         s.crouchCharge = Math.min(1.0, s.crouchCharge + dt * 2.4);
       } else {
         s.crouchDepth += (0.25 - s.crouchDepth) * expDamp(10, dt);
       }
-      if (spaceReleased || jumpTriggered) {
+
+      const turnedOffEdge = Math.abs(s.x - rail.x) > edgeHalfW;
+      const poppedOffRail = spaceReleased || jumpTriggered;
+
+      if (poppedOffRail || turnedOffEdge) {
         s.onRail = false;
         s.activeRailId = -1;
+        s.railCooldown = 0.65; // prevents re-locking onto the same rail!
         const baseDownhillVy =
           -Math.tan((Math.min(34, config.slopeDeg) * Math.PI) / 180) * Math.max(0, s.speedMs);
-        s.airVy = Math.max(baseDownhillVy + 5.8 + s.crouchCharge * 1.8, 2.2);
+        const popVy = poppedOffRail ? 3.8 + s.crouchCharge * 1.6 : 0.8;
+        s.airVy = Math.max(baseDownhillVy + popVy, poppedOffRail ? 0.5 : -1.2);
+        // Carry lateral turn/pop exit cleanly off the side of the rail!
+        const exitSide = steerInput !== 0 ? steerInput : Math.sign(s.x - rail.x) || 1;
+        if (poppedOffRail && steerInput !== 0) {
+          s.headingRad = clamp(steerInput * 0.42, -0.55, 0.55);
+          s.x += exitSide * 0.35;
+        } else if (turnedOffEdge) {
+          s.headingRad = clamp(exitSide * 0.38, -0.55, 0.55);
+          s.x = rail.x + exitSide * (edgeHalfW + 0.18);
+        }
         s.wasAirborne = true;
         s.inCliffDrop = false;
         s.activeLaunchKickerId = -1;
-        s.airLaunchY = groundY + s.airHeightM;
+        s.airLaunchY = nextGroundY + s.airHeightM;
         s.airPeakHeightM = s.airHeightM;
-        s.airSpinRad = 0;
+        s.airSpinRad = s.railTweakYaw * 0.25;
         s.airSpinTotalRad = 0;
         s.crouchCharge = 0;
-        s.pumpPulse = 1.0;
-        const popBonus = 220 + Math.round(s.railGrindPts);
-        awardPoints(s, popBonus, true);
-        if (!rail.grinded) {
-          rail.grinded = true;
-          s.railsGrinded += 1;
+        s.pumpPulse = poppedOffRail ? 1.0 : 0.4;
+        if (s.railGrindSec > 0.22) {
+          const popBonus = (poppedOffRail ? 240 : 120) + Math.round(s.railGrindPts);
+          awardPoints(s, popBonus, true);
+          if (!rail.grinded) {
+            rail.grinded = true;
+            s.railsGrinded += 1;
+          }
+          setBanner(
+            s,
+            poppedOffRail
+              ? `🛹 RAIL POP-OUT! +${popBonus} — SPIN & LAND!`
+              : `🛹 TURNED OFF RAIL! +${popBonus}`,
+            "boost",
+            1.25,
+          );
         }
-        setBanner(s, `🛹 RAIL POP-OUT! +${popBonus} — SPIN & GRAB!`, "boost", 1.3);
         s.railTweakYaw = 0;
         s.railGrindSec = 0;
         s.railGrindPts = 0;
@@ -1272,15 +1309,15 @@ export function stepSnowPhysics(
         }
       }
 
-      const basePop = rideStyle === "park" ? 4.4 : 3.9;
-      const relPopVy =
-        (basePop + Math.min(1.8, s.speedMs * 0.09)) * trajMult * handling.pumpPopMult;
+      const basePop = rideStyle === "park" ? 7.6 : 4.2;
+      const speedPop = rideStyle === "park" ? Math.min(2.6, s.speedMs * 0.13) : Math.min(1.8, s.speedMs * 0.09);
+      const relPopVy = (basePop + speedPop) * trajMult * handling.pumpPopMult;
       const launchY = Math.max(prevRiderWorldY, newTerrain.height);
       s.airLaunchY = launchY;
       s.inCliffDrop = false;
       s.activeLaunchKickerId = activeRamp ? activeRamp.kicker.id : -1;
       s.lastLaunchQuality = launchQuality;
-      s.airVy = Math.max(baseDownhillVy + relPopVy, rideStyle === "park" ? 0.2 : -0.8);
+      s.airVy = Math.max(baseDownhillVy + relPopVy, rideStyle === "park" ? 3.2 : -0.8);
       s.airHeightM = Math.max(0.14, launchY - newTerrain.height + 0.08);
       s.airPeakHeightM = s.airHeightM;
       s.airSpinRad = offAxisNudge;
@@ -1324,8 +1361,10 @@ export function stepSnowPhysics(
   }
 
   if (s.airHeightM > 0 || s.airVy > 0) {
-    // True world-space parabolic arc for ALL jumps & cliff drops so rider sails cleanly OVER the lip!
-    const gravMult = s.inCliffDrop ? 1.42 : AIR_GRAVITY_MULT;
+    // True world-space parabolic arc: big floaty slopestyle hangtime on Park booters (~1.6-2.1s),
+    // authentic gravity drop on Big Mtn cliffs, and crisp snappy gravity on flat snow ollies!
+    const isParkBigAir = rideStyle === "park" && s.activeLaunchKickerId >= 0;
+    const gravMult = s.inCliffDrop ? 1.42 : isParkBigAir ? 1.28 : AIR_GRAVITY_MULT;
     s.airVy -= GRAVITY * gravMult * dt;
     const nextWorldY = prevRiderWorldY + s.airVy * dt;
     s.airHeightM = nextWorldY - newTerrain.height;
@@ -1573,23 +1612,57 @@ function stepWorldEntities(
   const { world, projectiles } = ctx;
   const ridingActive = s.phase === "riding";
 
-  // ── A. Park Rail Entry Lock-On! ─────────────────────────────────────────
-  if (ridingActive && !s.onRail) {
-    const magnetHalfWidth = 1.45 + handling.railMagnetBonus;
+  // ── A. Park Rail Engagement (NO AUTO-LOCK — must jump & spin onto the rail!) ──
+  if (ridingActive && !s.onRail && s.railCooldown <= 0) {
+    const riderWorldY = s.y + s.airHeightM;
     for (const r of world.rails) {
-      if (s.z <= r.zStart + 1.2 && s.z >= r.zEnd + 2.5) {
-        if (Math.abs(s.x - r.x) < magnetHalfWidth && s.airHeightM < 2.1) {
-          s.onRail = true;
-          s.activeRailId = r.id;
-          s.railGrindSec = 0;
-          s.railGrindPts = 0;
-          s.railTweakYaw = 0;
-          s.airVy = 0;
-          s.wasAirborne = false;
-          s.activeGrab = "none";
-          spawnBurst(ctx, r.x, sampleRailSurfaceY(r, s.z, config, world.kickers), s.z, "#fde047", 0.75);
-          setBanner(s, "🛹 LOCKED ON RAIL! ←/→ BOARDSLIDE · RELEASE [SPACE] TO POP!", "boost", 1.4);
-          break;
+      if (s.z <= r.zStart + 0.6 && s.z >= r.zEnd + 1.8) {
+        const hitHalfW = r.style === "box" ? 0.78 : 0.54;
+        const dx = s.x - r.x;
+        if (Math.abs(dx) < hitHalfW) {
+          const railY = sampleRailSurfaceY(r, s.z, config, world.kickers);
+          const heightOverRail = riderWorldY - railY;
+          // Must actually jump onto the rail (not get sucked up from the snow!)
+          const inRailHeightBand =
+            s.airHeightM >= 0.2 && heightOverRail >= -0.32 && heightOverRail <= 0.85;
+          if (!inRailHeightBand) continue;
+
+          // Require spinning/angling skis/board onto the rail (←/→ in air) instead of auto-locking straight!
+          const spinModPi = Math.abs(s.airSpinRad) % Math.PI;
+          const sidewaysSpin = Math.min(spinModPi, Math.PI - spinModPi);
+          const totalEntryAngle = Math.max(sidewaysSpin, Math.abs(s.headingRad) * 0.75);
+          const minSpinToLock = 0.34; // ~20°+ spin/turn onto rail!
+
+          if (totalEntryAngle >= minSpinToLock) {
+            s.onRail = true;
+            s.activeRailId = r.id;
+            s.railGrindSec = 0;
+            s.railGrindPts = 0;
+            const slideSign =
+              Math.abs(s.airSpinRad) > 0.15
+                ? Math.sign(s.airSpinRad)
+                : Math.sign(s.headingRad) || 1;
+            // Set initial boardslide angle to match the direction you spun on!
+            s.railTweakYaw = -slideSign * clamp(0.85 + sidewaysSpin * 0.55, 0.9, 1.48);
+            s.airVy = 0;
+            s.airSpinRad = 0;
+            s.wasAirborne = false;
+            s.activeGrab = "none";
+            spawnBurst(ctx, r.x, railY + 0.08, s.z, "#fde047", 0.85);
+            setBanner(s, "🛹 BOARDSLIDE! ←/→ TURN OFF · RELEASE [SPACE] TO POP!", "boost", 1.35);
+            break;
+          } else {
+            // Glanced off straight without spinning onto the rail — deflect cleanly with a tip!
+            const deflectSide = dx >= 0 ? 1 : -1;
+            s.railCooldown = 0.45;
+            s.x = r.x + deflectSide * (hitHalfW + 0.22);
+            s.headingRad = clamp(deflectSide * 0.25, -0.45, 0.45);
+            spawnBurst(ctx, r.x, railY + 0.06, s.z, "#bae6fd", 0.55);
+            if (s.bannerTimer <= 0.2) {
+              setBanner(s, "🛹 JUMP & SPIN [←/→] ONTO THE RAIL TO SLIDE IT!", "neutral", 1.25);
+            }
+            break;
+          }
         }
       }
     }
