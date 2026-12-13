@@ -148,12 +148,13 @@ function SimulationRig({
   cameraMode,
   difficulty,
   simPaused = false,
+  worldVersion,
   simTimeRef,
   simStateRef,
   simCtxRef,
   inputRef,
   onHudSync,
-}: Omit<SnowSceneProps, "graphicsQuality" | "worldVersion">) {
+}: Omit<SnowSceneProps, "graphicsQuality">) {
   const { camera } = useThree();
   const hudAccum = useRef(0);
   const desiredPos = useMemo(() => new Vector3(), []);
@@ -162,6 +163,7 @@ function SimulationRig({
   const emptyKickers = useMemo(() => [], []);
   const currentLook = useRef(new Vector3(18, 340, 0));
   const initializedCamRef = useRef(false);
+  const lastWorldVersionRef = useRef(worldVersion);
 
   const orbitOffset = useRef({ yaw: 0, pitch: 0, dragging: false, lastX: 0, lastY: 0 });
 
@@ -216,7 +218,7 @@ function SimulationRig({
         difficulty,
         simCtxRef.current,
         rideStyle,
-        cameraMode === "big_line",
+        false,
       );
     }
 
@@ -227,9 +229,9 @@ function SimulationRig({
     const smoothSlopeY = sampleMountainHeight(s.x, s.z, smoothMountain, emptyKickers, cliffBands);
 
     if (s.phase === "lift_load") {
-      // Scenic Base Chairlift boarding & ride-up angle!
-      desiredPos.set(s.x - 10.5, riderY + 4.8, s.z + 9.5);
-      desiredLook.set(s.x, riderY + 1.2, s.z - 2.0);
+      // Scenic Base Chairlift boarding & ride-up angle from the open side (clear of terminal & snow!)
+      desiredPos.set(s.x - 11.5, riderY + 4.4, s.z + 11.5);
+      desiredLook.set(s.x, riderY + 1.4, s.z + 1.5);
     } else if (cameraMode === "pov") {
       // Optional First-Person GoPro POV
       const fwdX = Math.sin(s.headingRad);
@@ -284,11 +286,21 @@ function SimulationRig({
       );
     }
 
-    if (!initializedCamRef.current) {
-      camera.position.copy(desiredPos);
-      currentLook.current.copy(desiredLook);
-      camera.lookAt(currentLook.current);
-      initializedCamRef.current = true;
+    const worldReset = lastWorldVersionRef.current !== worldVersion;
+    if (!initializedCamRef.current || worldReset) {
+      lastWorldVersionRef.current = worldVersion;
+      if (!initializedCamRef.current) {
+        // Initial load: start high ABOVE the summit so we never start under snow!
+        camera.position.set(desiredPos.x - 10, desiredPos.y + 42, desiredPos.z - 18);
+        currentLook.current.copy(desiredLook);
+        camera.lookAt(currentLook.current);
+        initializedCamRef.current = true;
+      } else {
+        // Swoop cinematically DOWN from high above the summit into the run (never flying back through the mountain!)
+        camera.position.set(desiredPos.x - 14, desiredPos.y + 48, desiredPos.z - 22);
+        currentLook.current.set(desiredLook.x, desiredLook.y + 10, desiredLook.z);
+        camera.lookAt(currentLook.current);
+      }
     } else {
       // Silky-smooth low-frequency scene glide (lateral X damped gently so carving across the slope feels like a stage!)
       const posLerp = cameraMode === "pov" ? expDamp(18, dt) : expDamp(4.8, dt);
@@ -303,6 +315,14 @@ function SimulationRig({
       } else {
         camera.position.lerp(desiredPos, posLerp);
         currentLook.current.lerp(desiredLook, lookLerp);
+      }
+      // Guarantee camera ALWAYS stays cleanly above the snow surface during every transition!
+      if (cameraMode !== "pov") {
+        const camFloorY =
+          sampleMountainHeight(camera.position.x, camera.position.z, smoothMountain, emptyKickers, cliffBands) + 3.8;
+        if (camera.position.y < camFloorY) {
+          camera.position.y = camFloorY;
+        }
       }
       camera.lookAt(currentLook.current);
     }
@@ -404,6 +424,7 @@ function SceneBridge() {
         key={`lifts-${props.worldVersion}`}
         config={props.mountain}
         world={props.simCtxRef.current.world}
+        simStateRef={props.simStateRef}
         simPaused={props.simPaused}
       />
 
@@ -429,6 +450,7 @@ function SceneBridge() {
         cameraMode={props.cameraMode}
         difficulty={props.difficulty}
         simPaused={props.simPaused}
+        worldVersion={props.worldVersion}
         simTimeRef={props.simTimeRef}
         simStateRef={props.simStateRef}
         simCtxRef={props.simCtxRef}

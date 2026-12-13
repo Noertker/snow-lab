@@ -44,7 +44,7 @@ const DEFAULT_GEAR: GearConfig = {
   skiShape: { ...SKI_SHAPE_PRESETS.all_mountain.config },
 };
 
-const CAMERA_CYCLE: CameraMode[] = ["big_line", "chase", "wide", "pov"];
+const CAMERA_CYCLE: CameraMode[] = ["chase", "big_line"];
 const COMP_ROTATION: MountainPresetId[] = ["bluebird", "powder", "alpenglow"];
 
 export function App() {

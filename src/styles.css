@@ -595,6 +595,76 @@ body,
   box-shadow: 0 0 10px rgba(20, 184, 166, 0.55);
 }
 
+.hud-mini-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.hud-mini-score {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.hud-mini-score span {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #52708d;
+}
+
+.hud-mini-score strong {
+  font-size: 16px;
+  font-weight: 900;
+  color: #0f2942;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-inline-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #274563;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-inline-stats span {
+  white-space: nowrap;
+}
+
+.hud-snowball-chip {
+  border: 1px solid #bae6fd;
+  background: #f0f9ff;
+  color: #0369a1;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 3px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: transform 0.1s ease, background 0.12s ease;
+}
+
+.hud-snowball-chip:hover:not(:disabled) {
+  background: #e0f2fe;
+}
+
+.hud-snowball-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.hud-snowball-chip.shield-on {
+  border-color: #2dd4bf;
+  background: #f0fdfa;
+  color: #0f766e;
+}
+
 .telemetry-strip {
   display: grid;
   grid-template-columns: repeat(5, 1fr);

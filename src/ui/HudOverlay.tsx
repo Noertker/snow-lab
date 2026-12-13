@@ -133,67 +133,74 @@ export function HudOverlay({
     }));
   };
 
-  // Left Gauge: Hold [SPACE] to Crouch & Tuck -> Release to Jump, Lip Trajectory, Rails & Grabs!
-  let leftLabel = "HOLD [SPACE] TUCK · RELEASE JUMP";
-  let leftPct = 0;
+  // Left Gauge: Speed + Groove / Crouch-Jump Charge / Lip Line / Rail / Grab (single unified bar!)
+  let leftLabel = "SPEED";
+  let leftPct = Math.min(100, (hudState.speedKmh / 90) * 100);
   let leftFillClass = "fill-cyan";
-  let leftRightText = "";
+  let leftRightText = `${Math.round(hudState.speedKmh)} km/h`;
 
   if (hudState.onRail) {
-    leftLabel = "🛹 RAIL SLIDE! ←/→ TURN OFF · RELEASE [SPACE] POP";
+    leftLabel = "🛹 RAIL SLIDE";
     leftPct = Math.min(100, (hudState.railGrindPts / 700) * 100);
     leftFillClass = "fill-gold";
-    leftRightText = `+${Math.round(hudState.railGrindPts)} pts`;
+    leftRightText = `+${Math.round(hudState.railGrindPts)}`;
   } else if (hudState.activeGrab !== "none") {
     leftLabel = `✋ ${hudState.grabNameEarned || "GRAB"}`;
     leftPct = Math.min(100, (hudState.grabHoldSec / 1.1) * 100);
     leftFillClass = "fill-emerald";
     leftRightText = `${hudState.grabHoldSec.toFixed(1)}s`;
   } else if (hudState.airHeightM > 0.35) {
-    leftLabel = "🏔️ AIRBORNE — HOLD [SPACE] GRAB · ←/→ SPIN";
+    leftLabel = "🏔️ IN AIR";
     leftPct = Math.min(100, (hudState.airHeightM / 7) * 100);
     leftFillClass = "fill-gold";
-    leftRightText = "IN AIR";
+    leftRightText = `${Math.round(hudState.speedKmh)} km/h`;
   } else if (hudState.onJumpRamp) {
     const aligned = hudState.lipAlignment >= 0.62;
-    leftLabel = aligned
-      ? "🎯 SQUARED UP — RELEASE [SPACE] AT LIP!"
-      : "⚠️ LINE UP STRAIGHT FOR THE LIP!";
+    leftLabel = aligned ? "🎯 ON LINE — RELEASE [SPACE]" : "⚠️ LINE UP FOR LIP";
     leftPct = Math.round(hudState.lipAlignment * 100);
     leftFillClass = aligned ? "fill-emerald" : "fill-warn";
-    leftRightText = aligned ? "ON LINE" : "OFF AXIS";
+    leftRightText = `${Math.round(hudState.speedKmh)} km/h`;
   } else if (hudState.speedCheckBlend > 0.25) {
-    leftLabel = "🛑 SPEED CHECK BRAKING";
+    leftLabel = "🛑 SPEED CHECK";
     leftPct = hudState.speedCheckBlend * 100;
     leftFillClass = "fill-warn";
     leftRightText = `${Math.round(hudState.speedKmh)} km/h`;
   } else if (hudState.crouchCharge > 0.05) {
-    leftLabel =
-      hudState.crouchCharge > 0.72
-        ? "🚀 TUCKED & LOADED — RELEASE [SPACE] TO JUMP!"
-        : "⬇️ TUCKING & CHARGING JUMP...";
+    leftLabel = hudState.crouchCharge > 0.72 ? "🚀 JUMP LOADED" : "⬇️ TUCKING";
     leftPct = hudState.crouchCharge * 100;
     leftFillClass = hudState.crouchCharge > 0.72 ? "fill-emerald" : "fill-cyan";
-    leftRightText = `${Math.round(hudState.crouchCharge * 100)}%`;
-  } else if (hudState.overSpeedChatter > 0.35 && rideStyle === "big_mtn") {
-    leftLabel = "⚠️ HIGH SPEED CHATTER — CARVE OR CHECK [↓]";
-    leftPct = Math.min(100, hudState.overSpeedChatter * 100);
+    leftRightText = `${Math.round(hudState.speedKmh)} km/h`;
+  } else if ((mountain.mogulIntensity ?? 0) > 0.22 && hudState.bumpChatter > 0.42) {
+    leftLabel = "⚠️ BUMP CHATTER";
+    leftPct = Math.min(100, (hudState.speedKmh / 90) * 100);
     leftFillClass = "fill-warn";
     leftRightText = `${Math.round(hudState.speedKmh)} km/h`;
-  } else {
+  } else if ((mountain.mogulIntensity ?? 0) > 0.22 && hudState.inMogulGroove) {
+    leftLabel = "⛰️ IN GROOVE";
     leftPct = Math.min(100, (hudState.speedKmh / 90) * 100);
+    leftFillClass = "fill-emerald";
+    leftRightText = `${Math.round(hudState.speedKmh)} km/h`;
+  } else if (hudState.overSpeedChatter > 0.35 && rideStyle === "big_mtn") {
+    leftLabel = "⚠️ HIGH SPEED";
+    leftPct = Math.min(100, (hudState.speedKmh / 90) * 100);
+    leftFillClass = "fill-warn";
+    leftRightText = `${Math.round(hudState.speedKmh)} km/h`;
+  } else if (hudState.isSwitch) {
+    leftLabel = "🔄 SWITCH";
+    leftPct = Math.min(100, (hudState.speedKmh / 90) * 100);
+    leftFillClass = "fill-emerald";
     leftRightText = `${Math.round(hudState.speedKmh)} km/h`;
   }
 
   // Right Gauge: Run Progress + Live Status Banner
   const isBearAlert = hudState.bearThreat > 0.2;
   const statusText = panelsOpen
-    ? "⏸ Paused — Mountain & Board Shape Lab"
+    ? "⏸ Paused — Lab & Shape"
     : isBearAlert
       ? `🐻 BEAR CHASING! (${Math.round(hudState.nearestBearDistM)}m)`
       : hudState.bannerTimer > 0 && hudState.banner
         ? hudState.banner
-        : `RUN PROGRESS — ${Math.round(hudState.progressPct)}% TO BASE LIFT`;
+        : "RUN PROGRESS";
 
   const statusToneClass =
     isBearAlert || hudState.bannerTone === "warn"
@@ -204,11 +211,7 @@ export function HudOverlay({
           ? "gauge-msg-hot"
           : "";
 
-  const snowballMeterPct = Math.min(100, (hudState.snowballChargePts / 1200) * 100);
   const immunityActive = hudState.immunityTimer > 0;
-  const immunityPct = immunityActive
-    ? Math.min(100, (hudState.immunityTimer / Math.max(1, hudState.immunityDuration)) * 100)
-    : 0;
 
   return (
     <div className="hud-root">
@@ -289,10 +292,8 @@ export function HudOverlay({
           <div className="seg-group" role="group" aria-label="Camera">
             {(
               [
+                { id: "chase", label: "Skier" },
                 { id: "big_line", label: "Big Line" },
-                { id: "chase", label: "Scene" },
-                { id: "wide", label: "Wide" },
-                { id: "pov", label: "POV" },
               ] as { id: CameraMode; label: string }[]
             ).map((cam) => (
               <button
@@ -381,7 +382,7 @@ export function HudOverlay({
               <input
                 type="range"
                 min={0.55}
-                max={1.35}
+                max={1.5}
                 step={0.05}
                 value={mountain.speedScale ?? 1.0}
                 onChange={(e) => setMountain((m) => ({ ...m, speedScale: Number(e.target.value) }))}
@@ -812,124 +813,48 @@ export function HudOverlay({
             </div>
           </div>
 
-          {/* Live Mogul Bump Groove Meter (shown automatically on Bump Runs!) */}
-          {(mountain.mogulIntensity ?? 0) > 0.22 && (
-            <div className={`groove-strip ${hudState.inMogulGroove ? "groove-locked" : ""}`}>
-              <div className="snowball-strip-top">
-                <span className="groove-label">
-                  {hudState.bumpChatter > 0.42
-                    ? "⚠️ GETTING BUCKED! SPEED CHECK [↓] & ABSORB [SPACE]"
-                    : hudState.inMogulGroove
-                      ? `⛰️ IN THE BUMP GROOVE! (${hudState.mogulGrooveSec.toFixed(1)}s FLOW)`
-                      : "⛰️ FIND YOUR BUMP GROOVE — CARVE TROUGHS & ABSORB [SPACE]"}
-                </span>
-                <span className="snowball-pts">
-                  {hudState.bumpChatter > 0.42
-                    ? `Chatter ${Math.round(hudState.bumpChatter * 100)}%`
-                    : `Groove ${Math.round(hudState.mogulGroove * 100)}%`}
-                </span>
-              </div>
-              <div className="snowball-track">
-                <div
-                  className={`snowball-fill ${
-                    hudState.bumpChatter > 0.42
-                      ? "fill-warn"
-                      : hudState.inMogulGroove
-                        ? "fill-emerald"
-                        : "fill-cyan"
-                  }`}
-                  style={{
-                    width: `${Math.round(
-                      (hudState.bumpChatter > 0.42 ? hudState.bumpChatter : hudState.mogulGroove) * 100,
-                    )}%`,
-                  }}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Snowball Power-Up & Frost Immunity Strip (hidden in clean Slopestyle Park!) */}
-          {rideStyle !== "park" && (
-            <div className={`snowball-strip ${immunityActive ? "snowball-shield-active" : ""}`}>
-              <div className="snowball-strip-top">
-                <span className="snowball-label">
-                  {immunityActive
-                    ? `🛡️ FROST IMMUNITY SHIELD (${hudState.immunityTimer.toFixed(1)}s)`
-                    : `❄️ SNOWBALLS: ${hudState.snowballs} / ${hudState.maxSnowballs} (Bonk Jerrys & Bears!)`}
-                </span>
-                <div className="snowball-right">
-                  <span className="snowball-pts">
-                    Next Orb: {Math.round(hudState.snowballChargePts)}/1200
-                  </span>
-                  <button
-                    type="button"
-                    className="snowball-btn"
-                    disabled={hudState.snowballs <= 0}
-                    onClick={onLaunchSnowball}
-                  >
-                    ❄️ Launch [F]
-                  </button>
-                </div>
-              </div>
-              <div className="snowball-track">
-                <div
-                  className={`snowball-fill ${immunityActive ? "snowball-fill-shield" : "snowball-fill-charge"}`}
-                  style={{ width: `${immunityActive ? immunityPct : snowballMeterPct}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Live Alpine Telemetry */}
-          <div className="telemetry-strip">
-            <div className="tel-item">
-              <span>SPEED</span>
-              <strong>{Math.round(hudState.speedKmh)} km/h</strong>
-            </div>
-            <div className="tel-item">
-              <span>
-                {rideStyle === "park"
-                  ? "SWEET SPOTS"
-                  : rideStyle === "arcade"
-                    ? "CHUTES / GATES"
-                    : "CLIFFS / CHUTES"}
-              </span>
-              <strong>
-                {rideStyle === "park"
-                  ? `🎯 ${hudState.sweetSpotsLanded}`
-                  : rideStyle === "arcade"
-                    ? `🪨 ${hudState.chutesThreaded} · 🏁 ${hudState.gatesCleared}`
-                    : `🦅 ${hudState.cliffsDropped} · 🪨 ${hudState.chutesThreaded}`}
-              </strong>
-            </div>
-            <div className="tel-item">
-              <span>{rideStyle === "big_mtn" ? "AIRS / GRABS" : "RAILS / AIR"}</span>
-              <strong>
-                {rideStyle === "big_mtn"
-                  ? `🏔️ ${hudState.airsLanded} · ✋ ${hudState.grabsLanded}`
-                  : `🛹 ${hudState.railsGrinded} · 🏔️ ${hudState.airsLanded}`}
-              </strong>
-            </div>
-            <div className="tel-item">
-              <span>
-                {rideStyle === "park"
-                  ? "GRABS"
-                  : rideStyle === "arcade"
-                    ? "JERRYS"
-                    : "CARVES"}
-              </span>
-              <strong>
-                {rideStyle === "park"
-                  ? `✋ ${hudState.grabsLanded}`
-                  : rideStyle === "arcade"
-                    ? `❄️ ${hudState.jerrysBonked}`
-                    : `⛷️ ${hudState.shapedTurns}`}
-              </strong>
-            </div>
-            <div className="tel-item">
+          {/* Single-Row Live Footer: Score, Compact Inline Mode Stats & Snowball Count */}
+          <div className="hud-mini-footer">
+            <div className="hud-mini-score">
               <span>SCORE</span>
               <strong>{Math.round(hudState.runScore).toLocaleString()}</strong>
             </div>
+
+            <div className="hud-inline-stats">
+              {rideStyle === "big_mtn" ? (
+                <>
+                  <span title="Cliffs Dropped">🦅 {hudState.cliffsDropped}</span>
+                  <span title="Couloirs Threaded">🪨 {hudState.chutesThreaded}</span>
+                  <span title="Airs Landed">🏔️ {hudState.airsLanded}</span>
+                </>
+              ) : rideStyle === "park" ? (
+                <>
+                  <span title="Sweet Spot Landings">🎯 {hudState.sweetSpotsLanded}</span>
+                  <span title="Rails Slid">🛹 {hudState.railsGrinded}</span>
+                  <span title="Airs & Grabs">✋ {hudState.grabsLanded}</span>
+                </>
+              ) : (
+                <>
+                  <span title="Gates Cleared">🏁 {hudState.gatesCleared}</span>
+                  <span title="Rails Slid">🛹 {hudState.railsGrinded}</span>
+                  <span title="Jerrys Bonked">🤡 {hudState.jerrysBonked}</span>
+                </>
+              )}
+            </div>
+
+            {rideStyle !== "park" && (
+              <button
+                type="button"
+                className={`hud-snowball-chip ${immunityActive ? "shield-on" : ""}`}
+                disabled={!immunityActive && hudState.snowballs <= 0}
+                onClick={onLaunchSnowball}
+                title="Throw Snowball (F)"
+              >
+                {immunityActive
+                  ? `🛡️ ${hudState.immunityTimer.toFixed(1)}s`
+                  : `❄️ ${hudState.snowballs}`}
+              </button>
+            )}
           </div>
         </div>
 

@@ -200,7 +200,7 @@ export function RiderAndGear({
     const t = clock.elapsedTime;
     const isSki = gear.discipline === "ski";
     const isWipeout = s.phase === "wipeout";
-    const isLiftRide = s.phase === "lift_load" && s.liftProgress > 0.32;
+    const isLiftRide = (s.phase === "lift_load" && s.liftProgress >= 0.35) || (s.phase === "finished" && s.caughtBaseLift);
 
     if (rootRef.current) {
       rootRef.current.position.set(s.x, s.y + s.airHeightM + 0.045, s.z);
@@ -216,17 +216,23 @@ export function RiderAndGear({
         // Speed-check kicks skis/board sharply sideways across the fall line!
         const speedCheckYaw = s.speedCheckBlend * s.speedCheckDir * 1.05;
         const railYaw = s.onRail ? s.railTweakYaw : 0;
+        const switchYaw = s.isSwitch ? Math.PI : 0;
+        const stanceSign = s.isSwitch ? -1 : 1;
         const grabMethodRoll =
           s.activeGrab === "method" ? 0.58 : s.activeGrab === "japan" ? -0.45 : 0;
 
-        // Match mid-air spin sign with headingRad so ←/→ always spins in the exact direction you steer!
-        rootRef.current.rotation.y = -s.headingRad - s.airSpinRad + speedCheckYaw + railYaw;
+        // Match mid-air & rail spin sign with headingRad so ←/→ always spins seamlessly in one direction!
+        rootRef.current.rotation.y =
+          -s.headingRad - s.airSpinRad - railYaw + switchYaw + speedCheckYaw;
         const totalChatter = Math.min(1, s.bumpChatter + s.overSpeedChatter * 0.85);
         const chatterPitch = totalChatter > 0.15 ? Math.sin(t * 28) * totalChatter * 0.16 : 0;
         const chatterRoll = totalChatter > 0.15 ? Math.cos(t * 24) * totalChatter * 0.14 : 0;
-        rootRef.current.rotation.x = s.pitchRad + s.airPitchTweak + chatterPitch;
+        // Flip local pitch/roll signs in Switch so skis hug the downhill slope & lean INTO every carve!
+        rootRef.current.rotation.x = s.pitchRad * stanceSign + s.airPitchTweak + chatterPitch;
         rootRef.current.rotation.z =
-          -s.rollRad - s.speedCheckBlend * s.speedCheckDir * 0.36 + grabMethodRoll + chatterRoll;
+          (-s.rollRad - s.speedCheckBlend * s.speedCheckDir * 0.36) * stanceSign +
+          grabMethodRoll +
+          chatterRoll;
       }
     }
 
@@ -240,18 +246,33 @@ export function RiderAndGear({
     if (bodyRef.current) {
       bodyRef.current.visible = !hideRiderBody;
       bodyRef.current.position.y = hipY;
-      // Snowboarders ride angled ~75° sideways; skiers face forward (0 rad)!
-      bodyRef.current.rotation.y = isSki ? 0 : -1.22;
+      // Seated straight facing uphill on chairlift; otherwise snowboarders ride sideways & skiers face forward!
+      bodyRef.current.rotation.y = isLiftRide
+        ? 0
+        : isSki
+          ? s.isSwitch
+            ? (s.edgeLean >= 0 ? 0.42 : -0.42)
+            : 0
+          : -1.22;
     }
 
     if (torsoRef.current) {
-      const leanFwd = 0.16 + crouch * 0.48 + (isGrabbing ? 0.52 : 0) - (isLiftRide ? 0.22 : 0);
+      const leanFwd = isLiftRide
+        ? -0.08
+        : 0.16 + crouch * 0.48 + (isGrabbing ? 0.52 : 0);
       torsoRef.current.rotation.x = leanFwd;
-      torsoRef.current.rotation.z = -s.edgeLean * 0.18;
+      torsoRef.current.rotation.z = isLiftRide ? 0 : -s.edgeLean * 0.18 * (s.isSwitch ? -1 : 1);
     }
 
     if (headRef.current) {
-      headRef.current.rotation.y = isSki ? s.edgeLean * 0.24 : 1.12;
+      // Glance back over the shoulder downhill when skiing Switch!
+      headRef.current.rotation.y = isSki
+        ? s.isSwitch
+          ? (s.edgeLean >= 0 ? 1.15 : -1.15)
+          : s.edgeLean * 0.24
+        : s.isSwitch
+          ? -1.12
+          : 1.12;
       headRef.current.rotation.x = -crouch * 0.24;
     }
 
@@ -261,7 +282,11 @@ export function RiderAndGear({
     const throwArc = s.throwAnimTimer > 0 ? Math.sin((s.throwAnimTimer / 0.34) * Math.PI) : 0;
 
     if (leftArmRef.current && rightArmRef.current) {
-      if (isGrabbing) {
+      if (isLiftRide) {
+        // Seated calmly with hands resting forward on the yellow chairlift safety bar!
+        leftArmRef.current.rotation.set(-0.78, 0, -0.14);
+        rightArmRef.current.rotation.set(-0.78, 0, 0.14);
+      } else if (isGrabbing) {
         // Reach down to grab edge / tail!
         leftArmRef.current.rotation.set(-1.35, 0, -0.35);
         rightArmRef.current.rotation.set(-0.5, 0, 1.05);
@@ -435,6 +460,15 @@ export function RiderAndGear({
                     position={[0, 0.065, -skiLenM * 0.5 - 0.09]}
                     rotation={[skiTipTilt, 0, 0]}
                     scale={[skiWidthM * 0.92, 0.025, 0.26]}
+                  >
+                    <boxGeometry args={[1, 1, 1]} />
+                    <meshStandardMaterial color={gear.gearColor} roughness={0.32} />
+                  </mesh>
+                  {/* Twin-Tip Upturned Ski Tail for Switch Skiing! */}
+                  <mesh
+                    position={[0, 0.052, skiLenM * 0.5 + 0.08]}
+                    rotation={[-skiTipTilt * 0.85, 0, 0]}
+                    scale={[skiWidthM * 0.9, 0.024, 0.22]}
                   >
                     <boxGeometry args={[1, 1, 1]} />
                     <meshStandardMaterial color={gear.gearColor} roughness={0.32} />

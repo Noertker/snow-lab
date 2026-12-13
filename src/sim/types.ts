@@ -359,6 +359,10 @@ export interface SnowSimState {
   speedCheckBlend: number; // 0..1 sideways skid brake stance!
   speedCheckDir: -1 | 1;
 
+  // Switch Stance (skiing/riding backwards after 180°/540° spins!)
+  isSwitch: boolean;
+  switchLaunch: boolean;
+
   // Air, Spins & Grabs
   airHeightM: number;
   airVy: number;
@@ -385,6 +389,7 @@ export interface SnowSimState {
   railGrindSec: number;
   railGrindPts: number;
   railCooldown: number;
+  railVx: number;
 
   // Lift unload / load sequence
   liftProgress: number; // 0..1 during lift_unload or lift_load

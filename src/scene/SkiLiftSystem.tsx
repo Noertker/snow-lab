@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Group, Mesh } from "three/webgpu";
-import type { MountainConfig } from "../sim/types";
+import type { MountainConfig, SnowSimState } from "../sim/types";
 import {
   BASE_LIFT_Z,
   LIFT_CORRAL_HALF_WIDTH,
@@ -14,6 +14,7 @@ import {
 interface SkiLiftSystemProps {
   config: MountainConfig;
   world: MountainWorld;
+  simStateRef: React.MutableRefObject<SnowSimState>;
   simPaused?: boolean;
 }
 
@@ -21,10 +22,12 @@ const CHAIR_COUNT = 26;
 const CABLE_HALF_SPAN = 1.65;
 const CABLE_CLEARANCE = 7.4;
 
-export function SkiLiftSystem({ config, world, simPaused = false }: SkiLiftSystemProps) {
+export function SkiLiftSystem({ config, world, simStateRef, simPaused = false }: SkiLiftSystemProps) {
   const summitWheelRef = useRef<Mesh>(null);
   const baseWheelRef = useRef<Mesh>(null);
   const chairRefs = useRef<(Group | null)[]>([]);
+  const boardingChairRef = useRef<Group>(null);
+  const boardingBarRef = useRef<Mesh>(null);
   const phaseRef = useRef(0);
 
   const summitY = useMemo(
@@ -36,7 +39,7 @@ export function SkiLiftSystem({ config, world, simPaused = false }: SkiLiftSyste
     [config, world.kickers, world.cliffBands],
   );
   const lodgeY = useMemo(
-    () => sampleMountainHeight(LIFT_X - 24, BASE_LIFT_Z - 14, config, world.kickers, world.cliffBands),
+    () => sampleMountainHeight(LIFT_X - 28, BASE_LIFT_Z - 26, config, world.kickers, world.cliffBands),
     [config, world.kickers, world.cliffBands],
   );
 
@@ -125,14 +128,87 @@ export function SkiLiftSystem({ config, world, simPaused = false }: SkiLiftSyste
       const cableY = groundY + 4.8 + terminalDip * (CABLE_CLEARANCE - 4.8);
 
       g.position.set(LIFT_X + (isUphill ? CABLE_HALF_SPAN : -CABLE_HALF_SPAN), cableY, z);
-      g.rotation.y = isUphill ? Math.PI : 0;
+      // Uphill chairs face +Z (rotation.y = 0 -> backrest behind rider at -Z, safety bar in front at +Z)!
+      g.rotation.y = isUphill ? 0 : Math.PI;
+    }
+
+    // Dedicated physical 3D Boarding Chair that sweeps around the bullwheel & picks up the rider!
+    const bc = boardingChairRef.current;
+    if (bc) {
+      const s = simStateRef.current;
+      if (s.phase === "lift_load" || (s.phase === "finished" && s.caughtBaseLift)) {
+        bc.visible = true;
+        const boardX = LIFT_X + CABLE_HALF_SPAN;
+        const boardZ = BASE_LIFT_Z + 4.8;
+        let cz: number;
+        if (s.liftProgress < 0.35) {
+          // Sweep forward from bullwheel right behind the waiting skier to scoop them onto the bench!
+          const u = s.liftProgress / 0.35;
+          cz = BASE_LIFT_Z + 0.4 + u * (boardZ - (BASE_LIFT_Z + 0.4));
+        } else {
+          cz = s.z;
+        }
+        const gY = sampleMountainHeight(LIFT_X, cz, config, world.kickers, world.cliffBands);
+        const cableT = Math.max(0, Math.min(1, (cz - BASE_LIFT_Z) / spanZ));
+        const termDip = Math.min(1, Math.min(cableT * 18, (1 - cableT) * 18));
+        const cY = gY + 4.8 + termDip * (CABLE_CLEARANCE - 4.8);
+        bc.position.set(boardX, cY, cz);
+        bc.rotation.y = 0;
+        if (boardingBarRef.current) {
+          // Safety bar swings down neatly in front of the rider after boarding!
+          const barClosed = s.liftProgress >= 0.4 ? Math.min(1, (s.liftProgress - 0.4) / 0.14) : 0;
+          boardingBarRef.current.position.y = -1.96 + (1 - barClosed) * 0.55;
+        }
+      } else {
+        bc.visible = false;
+      }
     }
   });
 
   return (
     <group>
+      {/* Dedicated Hero Boarding Chairlift Seat (physically picks up & carries the rider uphill!) */}
+      <group ref={boardingChairRef} visible={false}>
+        <mesh position={[0, -1.15, 0]}>
+          <cylinderGeometry args={[0.05, 0.05, 2.3, 6]} />
+          <meshStandardMaterial color="#334155" metalness={0.65} roughness={0.4} />
+        </mesh>
+        <mesh position={[0, -2.3, 0]}>
+          <boxGeometry args={[2.25, 0.16, 0.68]} />
+          <meshStandardMaterial color="#0ea5e9" roughness={0.5} />
+        </mesh>
+        <mesh position={[0, -1.86, -0.3]}>
+          <boxGeometry args={[2.25, 0.78, 0.14]} />
+          <meshStandardMaterial color="#0284c7" roughness={0.5} />
+        </mesh>
+        <mesh ref={boardingBarRef} position={[0, -1.96, 0.28]}>
+          <boxGeometry args={[2.1, 0.06, 0.06]} />
+          <meshStandardMaterial color="#facc15" roughness={0.38} />
+        </mesh>
+      </group>
+
       {/* ════════════════════════════════════════════════════════════════════ */}
       {/* 1. SUMMIT SKI LIFT EXIT TERMINAL (Run Start)                         */}
+      {/* Dedicated Hero Boarding Chairlift Seat (physically picks up & carries the rider uphill!) */}
+      <group ref={boardingChairRef} visible={false}>
+        <mesh position={[0, -1.15, 0]}>
+          <cylinderGeometry args={[0.05, 0.05, 2.3, 6]} />
+          <meshStandardMaterial color="#334155" metalness={0.65} roughness={0.4} />
+        </mesh>
+        <mesh position={[0, -2.3, 0]}>
+          <boxGeometry args={[2.25, 0.16, 0.68]} />
+          <meshStandardMaterial color="#0ea5e9" roughness={0.5} />
+        </mesh>
+        <mesh position={[0, -1.86, -0.3]}>
+          <boxGeometry args={[2.25, 0.78, 0.14]} />
+          <meshStandardMaterial color="#0284c7" roughness={0.5} />
+        </mesh>
+        <mesh ref={boardingBarRef} position={[0, -1.96, 0.28]}>
+          <boxGeometry args={[2.1, 0.06, 0.06]} />
+          <meshStandardMaterial color="#facc15" roughness={0.38} />
+        </mesh>
+      </group>
+
       {/* ════════════════════════════════════════════════════════════════════ */}
       <group position={[LIFT_X, summitY, SUMMIT_LIFT_Z]}>
         {/* Concrete & Timber Terminal Support Columns */}
@@ -204,8 +280,48 @@ export function SkiLiftSystem({ config, world, simPaused = false }: SkiLiftSyste
         </group>
       </group>
 
+      {/* Dedicated Hero Boarding Chairlift Seat (physically picks up & carries the rider uphill!) */}
+      <group ref={boardingChairRef} visible={false}>
+        <mesh position={[0, -1.15, 0]}>
+          <cylinderGeometry args={[0.05, 0.05, 2.3, 6]} />
+          <meshStandardMaterial color="#334155" metalness={0.65} roughness={0.4} />
+        </mesh>
+        <mesh position={[0, -2.3, 0]}>
+          <boxGeometry args={[2.25, 0.16, 0.68]} />
+          <meshStandardMaterial color="#0ea5e9" roughness={0.5} />
+        </mesh>
+        <mesh position={[0, -1.86, -0.3]}>
+          <boxGeometry args={[2.25, 0.78, 0.14]} />
+          <meshStandardMaterial color="#0284c7" roughness={0.5} />
+        </mesh>
+        <mesh ref={boardingBarRef} position={[0, -1.96, 0.28]}>
+          <boxGeometry args={[2.1, 0.06, 0.06]} />
+          <meshStandardMaterial color="#facc15" roughness={0.38} />
+        </mesh>
+      </group>
+
       {/* ════════════════════════════════════════════════════════════════════ */}
       {/* 2. CHAIRLIFT TOWERS, HAUL ROPE CABLES & 26 MOVING CHAIRS             */}
+      {/* Dedicated Hero Boarding Chairlift Seat (physically picks up & carries the rider uphill!) */}
+      <group ref={boardingChairRef} visible={false}>
+        <mesh position={[0, -1.15, 0]}>
+          <cylinderGeometry args={[0.05, 0.05, 2.3, 6]} />
+          <meshStandardMaterial color="#334155" metalness={0.65} roughness={0.4} />
+        </mesh>
+        <mesh position={[0, -2.3, 0]}>
+          <boxGeometry args={[2.25, 0.16, 0.68]} />
+          <meshStandardMaterial color="#0ea5e9" roughness={0.5} />
+        </mesh>
+        <mesh position={[0, -1.86, -0.3]}>
+          <boxGeometry args={[2.25, 0.78, 0.14]} />
+          <meshStandardMaterial color="#0284c7" roughness={0.5} />
+        </mesh>
+        <mesh ref={boardingBarRef} position={[0, -1.96, 0.28]}>
+          <boxGeometry args={[2.1, 0.06, 0.06]} />
+          <meshStandardMaterial color="#facc15" roughness={0.38} />
+        </mesh>
+      </group>
+
       {/* ════════════════════════════════════════════════════════════════════ */}
       {towers.map((tw, idx) => (
         <group key={idx} position={[LIFT_X, tw.y, tw.z]}>
@@ -310,8 +426,48 @@ export function SkiLiftSystem({ config, world, simPaused = false }: SkiLiftSyste
         </group>
       ))}
 
+      {/* Dedicated Hero Boarding Chairlift Seat (physically picks up & carries the rider uphill!) */}
+      <group ref={boardingChairRef} visible={false}>
+        <mesh position={[0, -1.15, 0]}>
+          <cylinderGeometry args={[0.05, 0.05, 2.3, 6]} />
+          <meshStandardMaterial color="#334155" metalness={0.65} roughness={0.4} />
+        </mesh>
+        <mesh position={[0, -2.3, 0]}>
+          <boxGeometry args={[2.25, 0.16, 0.68]} />
+          <meshStandardMaterial color="#0ea5e9" roughness={0.5} />
+        </mesh>
+        <mesh position={[0, -1.86, -0.3]}>
+          <boxGeometry args={[2.25, 0.78, 0.14]} />
+          <meshStandardMaterial color="#0284c7" roughness={0.5} />
+        </mesh>
+        <mesh ref={boardingBarRef} position={[0, -1.96, 0.28]}>
+          <boxGeometry args={[2.1, 0.06, 0.06]} />
+          <meshStandardMaterial color="#facc15" roughness={0.38} />
+        </mesh>
+      </group>
+
       {/* ════════════════════════════════════════════════════════════════════ */}
       {/* 3. BASE VILLAGE SKI LIFT ENTRANCE & ALPINE LODGE (Run Finish!)       */}
+      {/* Dedicated Hero Boarding Chairlift Seat (physically picks up & carries the rider uphill!) */}
+      <group ref={boardingChairRef} visible={false}>
+        <mesh position={[0, -1.15, 0]}>
+          <cylinderGeometry args={[0.05, 0.05, 2.3, 6]} />
+          <meshStandardMaterial color="#334155" metalness={0.65} roughness={0.4} />
+        </mesh>
+        <mesh position={[0, -2.3, 0]}>
+          <boxGeometry args={[2.25, 0.16, 0.68]} />
+          <meshStandardMaterial color="#0ea5e9" roughness={0.5} />
+        </mesh>
+        <mesh position={[0, -1.86, -0.3]}>
+          <boxGeometry args={[2.25, 0.78, 0.14]} />
+          <meshStandardMaterial color="#0284c7" roughness={0.5} />
+        </mesh>
+        <mesh ref={boardingBarRef} position={[0, -1.96, 0.28]}>
+          <boxGeometry args={[2.1, 0.06, 0.06]} />
+          <meshStandardMaterial color="#facc15" roughness={0.38} />
+        </mesh>
+      </group>
+
       {/* ════════════════════════════════════════════════════════════════════ */}
       <group position={[LIFT_X, baseY, BASE_LIFT_Z]}>
         {/* Lower Terminal & Spinning Bullwheel */}
@@ -414,8 +570,8 @@ export function SkiLiftSystem({ config, world, simPaused = false }: SkiLiftSyste
         </group>
       ))}
 
-      {/* Cozy Timber Alpine Base Lodge with Warm Glowing Windows! */}
-      <group position={[LIFT_X - 24, lodgeY, BASE_LIFT_Z - 14]}>
+      {/* Cozy Timber Alpine Base Lodge with Warm Glowing Windows (set cleanly behind the open base plaza!) */}
+      <group position={[LIFT_X - 28, lodgeY, BASE_LIFT_Z - 26]}>
         {/* Main Timber Chalet Body */}
         <mesh position={[0, 4.2, 0]}>
           <boxGeometry args={[19, 8.4, 13]} />

@@ -431,14 +431,14 @@ export function generateParkCourse(): {
     gapM: number;
     landingLenM: number;
   }[] = [
-    { z: -65, offsetX: -5, width: 11.2, length: 13.0, height: 2.8, gapM: 18.0, landingLenM: 25.0 },
-    { z: -185, offsetX: 5, width: 11.6, length: 14.0, height: 3.15, gapM: 20.5, landingLenM: 26.0 },
-    { z: -310, offsetX: -6, width: 12.0, length: 14.8, height: 3.4, gapM: 22.0, landingLenM: 27.0 },
-    { z: -435, offsetX: 6, width: 11.8, length: 14.5, height: 3.3, gapM: 21.5, landingLenM: 26.0 },
-    { z: -560, offsetX: -6, width: 12.4, length: 15.4, height: 3.6, gapM: 23.5, landingLenM: 28.0 },
-    { z: -688, offsetX: 5, width: 12.0, length: 15.0, height: 3.45, gapM: 22.5, landingLenM: 27.0 },
-    { z: -815, offsetX: -7, width: 12.6, length: 15.8, height: 3.75, gapM: 24.5, landingLenM: 28.0 },
-    { z: -942, offsetX: 4, width: 12.8, length: 16.0, height: 3.85, gapM: 25.0, landingLenM: 28.0 },
+    { z: -65, offsetX: -5, width: 10.6, length: 12.6, height: 2.15, gapM: 13.5, landingLenM: 20.0 },
+    { z: -185, offsetX: 5, width: 11.0, length: 13.2, height: 2.3, gapM: 14.5, landingLenM: 21.0 },
+    { z: -310, offsetX: -6, width: 11.4, length: 13.6, height: 2.45, gapM: 15.5, landingLenM: 22.0 },
+    { z: -435, offsetX: 6, width: 11.2, length: 13.4, height: 2.4, gapM: 15.0, landingLenM: 21.5 },
+    { z: -560, offsetX: -6, width: 11.6, length: 14.0, height: 2.55, gapM: 16.5, landingLenM: 22.5 },
+    { z: -688, offsetX: 5, width: 11.4, length: 13.8, height: 2.5, gapM: 16.0, landingLenM: 22.0 },
+    { z: -815, offsetX: -7, width: 11.8, length: 14.2, height: 2.65, gapM: 17.0, landingLenM: 23.0 },
+    { z: -942, offsetX: 4, width: 12.0, length: 14.5, height: 2.7, gapM: 17.5, landingLenM: 23.0 },
   ];
 
   const kickers: KickerRamp[] = jumpSpecs.map((js, idx) => {
@@ -509,8 +509,8 @@ export function generateBigMountainWindLips(): KickerRamp[] {
       x,
       z,
       width: 7.8,
-      length: 9.8,
-      height: 1.55 + (idx % 2) * 0.3,
+      length: 10.6,
+      height: 1.3 + (idx % 2) * 0.22,
     };
   });
 }
