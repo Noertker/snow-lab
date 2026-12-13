@@ -68,6 +68,36 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
             ctx2d.strokeRect(toX(LIFT_X - 10.5), baseY - 5, 21 * scaleX, 10);
           }
 
+          // Big-Mountain Cliff Bands (dark rock ledge across slope + cyan Couloir gap + amber Cornice Drop Lip!)
+          for (const cb of world.cliffBands) {
+            const dz = s.z - cb.z;
+            if (dz < -rangeBehind - 8 || dz > rangeAhead + 8) continue;
+            const cy = toY(cb.z);
+            // Dark granite cliff band bar
+            ctx2d.strokeStyle = "rgba(71, 85, 105, 0.85)";
+            ctx2d.lineWidth = 3.5;
+            ctx2d.beginPath();
+            ctx2d.moveTo(toX(-TRAIL_HALF_WIDTH + 2), cy);
+            ctx2d.lineTo(toX(LIFT_X - 4), cy);
+            ctx2d.stroke();
+
+            // Bright sky-blue Couloir Chute opening through the cliff band!
+            ctx2d.strokeStyle = "#0ea5e9";
+            ctx2d.lineWidth = 4.5;
+            ctx2d.beginPath();
+            ctx2d.moveTo(toX(cb.chuteX - cb.chuteWidth * 0.5), cy);
+            ctx2d.lineTo(toX(cb.chuteX + cb.chuteWidth * 0.5), cy);
+            ctx2d.stroke();
+
+            // Warm gold Cornice Big-Cliff Drop Zone!
+            ctx2d.strokeStyle = "#f59e0b";
+            ctx2d.lineWidth = 3.5;
+            ctx2d.beginPath();
+            ctx2d.moveTo(toX(cb.dropZoneX - cb.dropZoneWidth * 0.45), cy);
+            ctx2d.lineTo(toX(cb.dropZoneX + cb.dropZoneWidth * 0.45), cy);
+            ctx2d.stroke();
+          }
+
           // Granite Rock Outcrops (dark slate boulders framing snow chutes!)
           ctx2d.fillStyle = "rgba(71, 85, 105, 0.88)";
           for (const rk of world.rocks) {
@@ -199,7 +229,7 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
     <div className="radar-card">
       <div className="radar-header">
         <span>TRAIL RADAR</span>
-        <span className="radar-sub">🐻 Bear · 🟠 Jerry · 💎 Orb</span>
+        <span className="radar-sub">🟡 Cliff · 🔵 Chute · 🐻 Bear</span>
       </div>
       <canvas ref={canvasRef} width={164} height={164} className="radar-canvas" />
     </div>

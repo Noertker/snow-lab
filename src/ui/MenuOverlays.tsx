@@ -120,29 +120,29 @@ export function MenuOverlays({
             </button>
           </div>
 
-          {/* Riding Style Selector: All-Mountain, Steep Chutes, or Classic Arcade */}
+          {/* Riding Style & Course Layout Selector */}
           <div className="comp-section">
             <div className="comp-label-row">
-              <span>RIDING STYLE &amp; PACE</span>
-              <span>Choose technical line-finding or classic fast arcade</span>
+              <span>RIDING STYLE &amp; COURSE LAYOUT</span>
+              <span>Big Mountain &amp; Chutes = pure cliffs &amp; couloirs · Arcade = resort gates, rails &amp; Jerrys</span>
             </div>
             <div className="howto-primary">
               {(
                 [
                   {
                     id: "all_mountain",
-                    title: "⛰️ All-Mountain",
-                    sub: "22–58 km/h · Carve across the fall line to control speed & thread chutes",
+                    title: "🏔️ Big Mountain",
+                    sub: "Steep wall faces, 6–9m cliff drops, straightline couloirs & exit speed-checks (no gates/Jerrys)",
                   },
                   {
                     id: "chutes",
                     title: "🪨 Steep Chutes",
-                    sub: "16–46 km/h · Deliberate side-traverses & turn-by-turn technical lines",
+                    sub: "Ultra-technical couloirs, side-traverses & massive cliff drops at deliberate pace",
                   },
                   {
                     id: "arcade",
                     title: "⚡ Arcade (v1)",
-                    sub: "Fast high-speed carving & big air down the whole mountain",
+                    sub: "Classic fast resort course with GS gates, park rails, kickers & Jerrys",
                   },
                 ] as { id: RideStyle; title: string; sub: string }[]
               ).map((st) => (
@@ -431,12 +431,12 @@ export function MenuOverlays({
               <strong>⚡ {run.perfectBoosts} (×{run.bestStreak})</strong>
             </div>
             <div className="summary-stat">
-              <span>Chutes / Gates</span>
-              <strong>🪨 {run.chutesThreaded} · 🏁 {run.gatesCleared}</strong>
+              <span>Cliffs / Chutes</span>
+              <strong>🦅 {run.cliffsDropped} · 🪨 {run.chutesThreaded}</strong>
             </div>
             <div className="summary-stat">
-              <span>Park Rails</span>
-              <strong>🛹 {run.railsGrinded}</strong>
+              <span>Biggest Cliff</span>
+              <strong>{run.biggestCliffM > 0 ? `${run.biggestCliffM.toFixed(1)} m` : `🛹 ${run.railsGrinded} rails`}</strong>
             </div>
             <div className="summary-stat">
               <span>Airs / Grabs</span>

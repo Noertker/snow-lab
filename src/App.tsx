@@ -74,7 +74,9 @@ export function App() {
   const simTimeRef = useRef(0);
   const processedRunIdRef = useRef(0);
 
-  const initialWorldRef = useRef(generateMountainWorld(MOUNTAIN_PRESETS.chutes.config, seedRef.current));
+  const initialWorldRef = useRef(
+    generateMountainWorld(MOUNTAIN_PRESETS.chutes.config, seedRef.current, "all_mountain"),
+  );
   const simCtxRef = useRef<SnowSimContext>(createSnowSimContext(initialWorldRef.current));
   const simStateRef = useRef<SnowSimState>(
     createInitialSnowState(
@@ -103,15 +105,19 @@ export function App() {
   });
 
   const resetToSummit = useCallback(
-    (overrideMountain?: MountainConfig, overrideDiscipline?: GearConfig["discipline"]) => {
+    (
+      overrideMountain?: MountainConfig,
+      overrideDiscipline?: GearConfig["discipline"],
+      overrideRideStyle?: RideStyle,
+    ) => {
       const cfg = overrideMountain ?? mountain;
       const disc = overrideDiscipline ?? gear.discipline;
+      const style = overrideRideStyle ?? rideStyle;
       seedRef.current += 17;
-      const freshWorld = generateMountainWorld(cfg, seedRef.current);
+      const freshWorld = generateMountainWorld(cfg, seedRef.current, style);
       simCtxRef.current = createSnowSimContext(freshWorld);
       const best = simStateRef.current.bestScore;
-      const nextState = createInitialSnowState(cfg, disc, freshWorld, best, rideStyle);
-      // Sync input counters so stale presses don't fire on frame 1
+      const nextState = createInitialSnowState(cfg, disc, freshWorld, best, style);
       nextState.lastSpacePressCount = inputRef.current.spacePressCount;
       nextState.lastSpaceReleaseCount = inputRef.current.spaceReleaseCount;
       nextState.lastSnowballTriggerCount = inputRef.current.snowballTriggerCount;
@@ -126,15 +132,15 @@ export function App() {
     [mountain, gear.discipline, rideStyle],
   );
 
-  // Rebuild mountain world cleanly whenever density/slope/mogul/preset sliders change
-  const worldKey = `${mountain.preset}|${mountain.slopeDeg}|${mountain.mogulIntensity}|${mountain.treeDensity}|${mountain.jerryDensity}|${mountain.bearActivity}`;
+  // Rebuild mountain world cleanly whenever course layout (Big Mountain/Chutes vs Arcade) or terrain sliders change
+  const worldKey = `${rideStyle}|${mountain.preset}|${mountain.slopeDeg}|${mountain.mogulIntensity}|${mountain.treeDensity}|${mountain.jerryDensity}|${mountain.bearActivity}`;
   const prevWorldKeyRef = useRef(worldKey);
   useEffect(() => {
     if (prevWorldKeyRef.current !== worldKey) {
       prevWorldKeyRef.current = worldKey;
-      resetToSummit(mountain, gear.discipline);
+      resetToSummit(mountain, gear.discipline, rideStyle);
     }
-  }, [worldKey, mountain, gear.discipline, resetToSummit]);
+  }, [worldKey, mountain, gear.discipline, rideStyle, resetToSummit]);
 
   const handleSelectMountainPreset = useCallback(
     (id: MountainPresetId) => {

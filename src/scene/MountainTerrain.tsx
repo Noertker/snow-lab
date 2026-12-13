@@ -39,11 +39,12 @@ export function MountainTerrain({
 }: MountainTerrainProps) {
   const preset = MOUNTAIN_PRESETS[config.preset];
 
-  // ── 1. Displaced Alpine Snow Terrain Geometry with Groomed Corduroy & Sculpted Moguls ──
+  // ── 1. Displaced Alpine Snow Terrain Geometry with Groomed Corduroy, Moguls & Big-Mountain Cliff Faces ──
   const terrainGeo = useMemo(() => {
     const hasMoguls = (config.mogulIntensity ?? 0) > 0.15;
-    const segX = graphicsQuality === "high" ? (hasMoguls ? 116 : 96) : hasMoguls ? 82 : 64;
-    const segZ = graphicsQuality === "high" ? (hasMoguls ? 360 : 260) : hasMoguls ? 240 : 170;
+    const hasCliffs = world.cliffBands.length > 0;
+    const segX = graphicsQuality === "high" ? (hasMoguls || hasCliffs ? 116 : 96) : hasMoguls || hasCliffs ? 82 : 64;
+    const segZ = graphicsQuality === "high" ? (hasCliffs ? 380 : hasMoguls ? 360 : 260) : hasCliffs || hasMoguls ? 250 : 170;
     const minX = -112;
     const maxX = 112;
     const maxZ = 50;
@@ -58,6 +59,8 @@ export function MountainTerrain({
     const shadowCol = new Color(preset.sky.shadowTint);
     const groomCol = new Color(preset.sky.snowTint).lerp(new Color("#ffffff"), 0.35);
     const mogulTroughCol = new Color("#8abce2");
+    const cliffRockCol = new Color("#47423e");
+    const cliffGraniteCol = new Color("#59626e");
     const rockCol = new Color("#556475");
     const liftLaneCol = new Color("#bae6fd");
     const tmp = new Color();
@@ -71,22 +74,35 @@ export function MountainTerrain({
       for (let ix = 0; ix <= segX; ix++) {
         const tx = ix / segX;
         const x = minX + (maxX - minX) * tx;
-        const sample = sampleMountain(x, z, config, world.kickers);
+        const sample = sampleMountain(x, z, config, world.kickers, world.cliffBands);
         const y = sample.height;
 
         positions[ptr * 3] = x;
         positions[ptr * 3 + 1] = y;
         positions[ptr * 3 + 2] = z;
 
-        // Subtle corduroy stripes in groomed center, sculpted blue troughs & bright crests on moguls!
         const distCenter = Math.abs(x - centerX);
-        const isGroomed = distCenter < 20 && z < 18 && z > BASE_LIFT_Z - 15 && sample.mogulMask < 0.25;
+        const isGroomed =
+          !hasCliffs && distCenter < 20 && z < 18 && z > BASE_LIFT_Z - 15 && sample.mogulMask < 0.25;
         const corduroy = isGroomed ? Math.sin((x - centerX) * 2.4) * 0.035 : 0;
         const sunShade = Math.max(0, Math.min(1, sample.nx * 0.45 + sample.ny * 0.72));
 
         tmp.copy(shadowCol).lerp(isGroomed ? groomCol : snowBase, 0.46 + sunShade * 0.54);
         if (corduroy > 0) {
           tmp.offsetHSL(0, 0, corduroy);
+        }
+
+        // Exposed Near-Vertical Granite Cliff Band Faces + Bright Snowy Cornice Lips!
+        if (sample.isCliffRock) {
+          const cliffBlend = Math.min(1, (sample.slopeDeg - 42) / 16);
+          const cragVar = 0.5 + 0.5 * Math.sin(x * 0.65 + z * 0.45);
+          tmp.lerp(cragVar > 0.5 ? cliffRockCol : cliffGraniteCol, cliffBlend * 0.92);
+        } else if (sample.cliffLipZone > 0.25) {
+          // Crisp bright overhanging snow cornice lip signaling a clean Big Cliff Drop!
+          tmp.lerp(new Color("#ffffff"), sample.cliffLipZone * 0.52);
+        } else if (sample.inCouloirChute) {
+          // Subtle powder-blue shadow lining the steep straightline snow couloir
+          tmp.lerp(new Color("#cfe6f9"), 0.28);
         }
 
         // High-readability mogul crest-vs-trough shading so players can visually read the zipper-line groove!
@@ -159,7 +175,7 @@ export function MountainTerrain({
     geo.setIndex(indices);
     geo.computeVertexNormals();
     return geo;
-  }, [config, world.kickers, graphicsQuality, preset.sky.snowTint, preset.sky.shadowTint]);
+  }, [config, world.kickers, world.cliffBands, graphicsQuality, preset.sky.snowTint, preset.sky.shadowTint]);
 
   useEffect(() => {
     return () => terrainGeo.dispose();
@@ -216,18 +232,19 @@ export function MountainTerrain({
     snowCapRef.current.instanceMatrix.needsUpdate = true;
   }, [world.trees]);
 
-  // ── 3. Trail Boundary Markers & Kicker Lip Flags ──
+  // ── 3. Trail Boundary Markers (Arcade mode only — untamed open face on Big Mountain!) ──
   const trailMarkers = useMemo(() => {
+    if (world.cliffBands.length > 0) return [];
     const poles: { x: number; y: number; z: number; color: string }[] = [];
     for (let z = -30; z >= -1060; z -= 55) {
       const cx = getTrailCenterX(z);
       const lx = Math.max(-44, cx - 22);
       const rx = Math.min(18, cx + 22);
-      poles.push({ x: lx, y: sampleMountainHeight(lx, z, config, world.kickers), z, color: "#0284c7" });
-      poles.push({ x: rx, y: sampleMountainHeight(rx, z, config, world.kickers), z, color: "#f97316" });
+      poles.push({ x: lx, y: sampleMountainHeight(lx, z, config, world.kickers, world.cliffBands), z, color: "#0284c7" });
+      poles.push({ x: rx, y: sampleMountainHeight(rx, z, config, world.kickers, world.cliffBands), z, color: "#f97316" });
     }
     return poles;
-  }, [config, world.kickers]);
+  }, [config, world.kickers, world.cliffBands]);
 
   // ── 4. Distant Dramatic Snow-Capped Alpine Peaks Backdrop ──
   const distantPeaks = useMemo(() => {

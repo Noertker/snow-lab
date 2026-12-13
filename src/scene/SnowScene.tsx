@@ -221,8 +221,9 @@ function SimulationRig({
 
     const { yaw, pitch } = orbitOffset.current;
     const riderY = s.y + s.airHeightM;
-    // Smooth macro slope elevation (ignores small mogul bumps & jump airtime so the horizon never bobs!)
-    const smoothSlopeY = sampleMountainHeight(s.x, s.z, smoothMountain, emptyKickers);
+    // Smooth macro slope elevation (follows big-mountain cliff steps smoothly without mogul bobbing!)
+    const cliffBands = simCtxRef.current.world.cliffBands;
+    const smoothSlopeY = sampleMountainHeight(s.x, s.z, smoothMountain, emptyKickers, cliffBands);
 
     if (s.phase === "lift_load") {
       // Scenic Base Chairlift boarding & ride-up angle!
@@ -248,7 +249,7 @@ function SimulationRig({
       const dist = 27.5;
       const camX = s.x + Math.sin(baseAzimuth) * dist;
       const camZ = s.z + Math.cos(baseAzimuth) * dist;
-      const camGroundY = sampleMountainHeight(camX, camZ, smoothMountain, emptyKickers);
+      const camGroundY = sampleMountainHeight(camX, camZ, smoothMountain, emptyKickers, cliffBands);
       const camY = Math.max(camGroundY + 4.2, smoothSlopeY + 9.4 + pitch * 9);
 
       desiredPos.set(camX, camY, camZ);
@@ -267,7 +268,7 @@ function SimulationRig({
 
       const camX = s.x - Math.sin(yaw) * backDist;
       const camZ = s.z + Math.cos(yaw) * backDist;
-      const camGroundY = sampleMountainHeight(camX, camZ, smoothMountain, emptyKickers);
+      const camGroundY = sampleMountainHeight(camX, camZ, smoothMountain, emptyKickers, cliffBands);
       const camY = Math.max(camGroundY + 3.2, smoothSlopeY + camHeight + pitch * 8);
 
       desiredPos.set(camX, camY, camZ);

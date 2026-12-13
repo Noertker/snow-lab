@@ -159,6 +159,18 @@ export interface RockChute {
   z: number;
   width: number; // corridor width between rock walls
   passed: boolean;
+  exitChecked?: boolean;
+}
+
+export interface CliffBand {
+  id: number;
+  z: number; // cliff cornice lip Z
+  dropHeightM: number; // vertical cliff face drop (4.5 - 9.5m)
+  chuteX: number; // narrow straightline couloir slicing through this cliff band
+  chuteWidth: number;
+  dropZoneX: number; // clean cornice launch lip with powder landing below!
+  dropZoneWidth: number;
+  dropped: boolean;
 }
 
 export interface TreeObstacle {
@@ -293,6 +305,8 @@ export interface RunScoreBreakdown {
   bestStreak: number;
   gatesCleared: number;
   chutesThreaded: number;
+  cliffsDropped: number;
+  biggestCliffM: number;
   shapedTurns: number;
   railsGrinded: number;
   grabsLanded: number;
@@ -401,11 +415,14 @@ export interface SnowSimState {
   wipeoutCause: "none" | "tree" | "rock" | "jerry" | "bear" | "gate" | "landing" | "mogul";
   crashes: number;
 
-  // Technical Line-Finding & Fall-Line Carve Control
+  // Technical Line-Finding, Cliff Drops & Couloir Straightlines
   rideStyle: RideStyle;
-  overSpeedChatter: number; // 0..1 edge chatter when straight-lining too fast in All-Mountain / Chutes
-  carvePeakHeading: number; // tracks shaped C-turn arc amplitude
+  overSpeedChatter: number;
+  carvePeakHeading: number;
   lineControlState: "controlled" | "charging" | "too_hot";
+  chuteExitCheckTimer: number; // >0 right after exiting a couloir: cut speed for Exit Check bonus!
+  airLaunchY: number; // world Y where rider left snow (tracks true vertical cliff drop height!)
+  inCliffDrop: boolean;
 
   // Mogul Bumps Groove System
   mogulGroove: number; // 0..1 locked-in zipper-line rhythm!
@@ -428,6 +445,8 @@ export interface SnowSimState {
   perfectBoosts: number;
   gatesCleared: number;
   chutesThreaded: number;
+  cliffsDropped: number;
+  biggestCliffM: number;
   shapedTurns: number;
   railsGrinded: number;
   grabsLanded: number;

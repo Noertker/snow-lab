@@ -28,16 +28,16 @@ export function SkiLiftSystem({ config, world, simPaused = false }: SkiLiftSyste
   const phaseRef = useRef(0);
 
   const summitY = useMemo(
-    () => sampleMountainHeight(LIFT_X, SUMMIT_LIFT_Z, config, world.kickers),
-    [config, world.kickers],
+    () => sampleMountainHeight(LIFT_X, SUMMIT_LIFT_Z, config, world.kickers, world.cliffBands),
+    [config, world.kickers, world.cliffBands],
   );
   const baseY = useMemo(
-    () => sampleMountainHeight(LIFT_X, BASE_LIFT_Z, config, world.kickers),
-    [config, world.kickers],
+    () => sampleMountainHeight(LIFT_X, BASE_LIFT_Z, config, world.kickers, world.cliffBands),
+    [config, world.kickers, world.cliffBands],
   );
   const lodgeY = useMemo(
-    () => sampleMountainHeight(LIFT_X - 24, BASE_LIFT_Z - 14, config, world.kickers),
-    [config, world.kickers],
+    () => sampleMountainHeight(LIFT_X - 24, BASE_LIFT_Z - 14, config, world.kickers, world.cliffBands),
+    [config, world.kickers, world.cliffBands],
   );
 
   // 14 Steel Lift Towers spaced evenly from Base Lift Entrance up to Summit Lift Exit
@@ -47,11 +47,11 @@ export function SkiLiftSystem({ config, world, simPaused = false }: SkiLiftSyste
     for (let i = 1; i <= towerCount; i++) {
       const t = i / (towerCount + 1);
       const z = BASE_LIFT_Z + (SUMMIT_LIFT_Z - BASE_LIFT_Z) * t;
-      const y = sampleMountainHeight(LIFT_X, z, config, world.kickers);
+      const y = sampleMountainHeight(LIFT_X, z, config, world.kickers, world.cliffBands);
       list.push({ z, y });
     }
     return list;
-  }, [config, world.kickers]);
+  }, [config, world.kickers, world.cliffBands]);
 
   // Continuous segmented haul-rope cable links connecting each tower
   const cableSegments = useMemo(() => {
@@ -92,13 +92,13 @@ export function SkiLiftSystem({ config, world, simPaused = false }: SkiLiftSyste
         const x = LIFT_X + side * (LIFT_CORRAL_HALF_WIDTH + 0.5);
         arr.push({
           x,
-          y: sampleMountainHeight(x, z, config, world.kickers),
+          y: sampleMountainHeight(x, z, config, world.kickers, world.cliffBands),
           z,
         });
       }
     }
     return arr;
-  }, [config, world.kickers]);
+  }, [config, world.kickers, world.cliffBands]);
 
   useFrame((_, delta) => {
     const dt = simPaused ? 0 : Math.min(delta, 0.05);
@@ -111,7 +111,6 @@ export function SkiLiftSystem({ config, world, simPaused = false }: SkiLiftSyste
     for (let i = 0; i < CHAIR_COUNT; i++) {
       const g = chairRefs.current[i];
       if (!g) continue;
-      // Half chairs climb uphill (+CABLE_HALF_SPAN), half descend downhill (-CABLE_HALF_SPAN)
       const isUphill = i < CHAIR_COUNT / 2;
       const idxInSide = isUphill ? i : i - CHAIR_COUNT / 2;
       const halfCount = CHAIR_COUNT / 2;
@@ -119,7 +118,7 @@ export function SkiLiftSystem({ config, world, simPaused = false }: SkiLiftSyste
       const t = isUphill ? rawT : 1 - rawT;
 
       const z = BASE_LIFT_Z + spanZ * t;
-      const groundY = sampleMountainHeight(LIFT_X, z, config, world.kickers);
+      const groundY = sampleMountainHeight(LIFT_X, z, config, world.kickers, world.cliffBands);
       // Lower smoothly near Summit Unload & Base Load stations so chairs pass right at loading height!
       const terminalDip =
         Math.min(1, Math.min(t * 18, (1 - t) * 18));
@@ -242,8 +241,8 @@ export function SkiLiftSystem({ config, world, simPaused = false }: SkiLiftSyste
         const nextTw = towers[idx + 1];
         const midZ = (tw.z + nextTw.z) * 0.5;
         const fx = LIFT_X + 4.8;
-        const fy0 = sampleMountainHeight(fx, tw.z, config, world.kickers);
-        const fy1 = sampleMountainHeight(fx, nextTw.z, config, world.kickers);
+        const fy0 = sampleMountainHeight(fx, tw.z, config, world.kickers, world.cliffBands);
+        const fy1 = sampleMountainHeight(fx, nextTw.z, config, world.kickers, world.cliffBands);
         const fy = (fy0 + fy1) * 0.5;
         const dz = nextTw.z - tw.z; // positive (uphill)
         const dy = fy1 - fy0; // positive (uphill)

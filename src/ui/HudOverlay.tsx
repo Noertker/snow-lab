@@ -249,9 +249,9 @@ export function HudOverlay({
           <div className="seg-group" role="group" aria-label="Riding style">
             {(
               [
-                { id: "all_mountain", label: "All-Mtn", tip: "Technical fall-line carving (22–58 km/h)" },
-                { id: "chutes", label: "Chutes", tip: "Ultra-technical steep traverses & chutes (16–46 km/h)" },
-                { id: "arcade", label: "Arcade", tip: "Classic v1 high-speed carving" },
+                { id: "all_mountain", label: "Big Mtn", tip: "Big Mountain walls, cliff drops & couloir chutes (no gates/Jerrys)" },
+                { id: "chutes", label: "Chutes", tip: "Ultra-technical steep couloirs, side-traverses & huge cliff drops" },
+                { id: "arcade", label: "Arcade", tip: "Classic resort run with racing gates, rails, kickers & Jerrys" },
               ] as { id: RideStyle; label: string; tip: string }[]
             ).map((st) => (
               <button
@@ -880,20 +880,26 @@ export function HudOverlay({
               <strong>{Math.round(hudState.verticalDropM)} m</strong>
             </div>
             <div className="tel-item">
-              <span>CHUTES / GATES</span>
+              <span>{rideStyle === "arcade" ? "CHUTES / GATES" : "CLIFFS / CHUTES"}</span>
               <strong>
-                🪨 {hudState.chutesThreaded} · 🏁 {hudState.gatesCleared}
+                {rideStyle === "arcade"
+                  ? `🪨 ${hudState.chutesThreaded} · 🏁 ${hudState.gatesCleared}`
+                  : `🦅 ${hudState.cliffsDropped} · 🪨 ${hudState.chutesThreaded}`}
               </strong>
             </div>
             <div className="tel-item">
-              <span>RAILS / AIR</span>
+              <span>{rideStyle === "arcade" ? "RAILS / AIR" : "BIGGEST DROP"}</span>
               <strong>
-                🛹 {hudState.railsGrinded} · 🏔️ {hudState.airsLanded}
+                {rideStyle === "arcade"
+                  ? `🛹 ${hudState.railsGrinded} · 🏔️ ${hudState.airsLanded}`
+                  : `${hudState.biggestCliffM.toFixed(1)} m`}
               </strong>
             </div>
             <div className="tel-item">
-              <span>JERRYS</span>
-              <strong>❄️ {hudState.jerrysBonked}</strong>
+              <span>{rideStyle === "arcade" ? "JERRYS" : "CARVES"}</span>
+              <strong>
+                {rideStyle === "arcade" ? `❄️ ${hudState.jerrysBonked}` : `⛷️ ${hudState.shapedTurns}`}
+              </strong>
             </div>
             <div className="tel-item">
               <span>SCORE</span>
