@@ -158,6 +158,8 @@ function SimulationRig({
   const hudAccum = useRef(0);
   const desiredPos = useMemo(() => new Vector3(), []);
   const desiredLook = useMemo(() => new Vector3(), []);
+  const smoothMountain = useMemo(() => ({ ...mountain, mogulIntensity: 0 }), [mountain]);
+  const emptyKickers = useMemo(() => [], []);
   const currentLook = useRef(new Vector3(18, 340, 0));
   const initializedCamRef = useRef(false);
 
@@ -219,13 +221,15 @@ function SimulationRig({
 
     const { yaw, pitch } = orbitOffset.current;
     const riderY = s.y + s.airHeightM;
+    // Smooth macro slope elevation (ignores small mogul bumps & jump airtime so the horizon never bobs!)
+    const smoothSlopeY = sampleMountainHeight(s.x, s.z, smoothMountain, emptyKickers);
 
     if (s.phase === "lift_load") {
       // Scenic Base Chairlift boarding & ride-up angle!
       desiredPos.set(s.x - 10.5, riderY + 4.8, s.z + 9.5);
       desiredLook.set(s.x, riderY + 1.2, s.z - 2.0);
     } else if (cameraMode === "pov") {
-      // Wide-angle GoPro POV!
+      // Optional First-Person GoPro POV
       const fwdX = Math.sin(s.headingRad);
       const fwdZ = -Math.cos(s.headingRad);
       const eyeH = 1.62 - s.crouchDepth * 0.34;
@@ -237,24 +241,24 @@ function SimulationRig({
         s.z - Math.cos(lookYaw) * 24,
       );
     } else {
-      // Dynamic Downhill Chase or Wide Alpine Camera
-      // In Technical All-Mountain & Chutes styles, elevate sightline slightly so you can read chutes & troughs 2-3 turns ahead!
+      // Rock-Steady Scenic Alpine Camera (fixed fall-line orientation — ZERO heading swing,
+      // ZERO lean/roll, ZERO mogul bobbing, ZERO FOV warping so there is zero motion sickness!)
       const isWide = cameraMode === "wide";
-      const isTech = rideStyle !== "arcade";
-      const backDist = (isWide ? 14.5 : isTech ? 9.4 : 8.6) + Math.min(3.0, s.speedMs * 0.08);
-      const camHeight = isWide ? 6.8 : isTech ? 5.25 : 4.2;
-      const camAzimuth = s.headingRad * (isTech ? 0.28 : 0.42) + yaw;
+      const backDist = isWide ? 19.5 : 13.8;
+      const camHeight = isWide ? 10.8 : 7.4;
+      const lookAheadZ = isWide ? 24.0 : 18.0;
 
-      const camX = s.x - Math.sin(camAzimuth) * backDist;
-      const camZ = s.z + Math.cos(camAzimuth) * backDist;
-      const camGroundY = sampleMountainHeight(camX, camZ, mountain, simCtxRef.current.world.kickers);
-      const camY = Math.max(camGroundY + 2.4, riderY + camHeight + pitch * 8);
+      // Only user mouse-drag `yaw` rotates camera; carving left/right NEVER whips the horizon!
+      const camX = s.x - Math.sin(yaw) * backDist;
+      const camZ = s.z + Math.cos(yaw) * backDist;
+      const camGroundY = sampleMountainHeight(camX, camZ, smoothMountain, emptyKickers);
+      const camY = Math.max(camGroundY + 3.2, smoothSlopeY + camHeight + pitch * 8);
 
       desiredPos.set(camX, camY, camZ);
       desiredLook.set(
-        s.x + Math.sin(s.headingRad) * (isTech ? 11.5 : 9.5),
-        riderY + 0.6 - (isTech ? 3.2 : 2.1),
-        s.z - Math.cos(s.headingRad) * (isTech ? 18.5 : 14.5),
+        s.x,
+        smoothSlopeY - (isWide ? 4.4 : 3.2),
+        s.z - lookAheadZ,
       );
     }
 
@@ -264,18 +268,28 @@ function SimulationRig({
       camera.lookAt(currentLook.current);
       initializedCamRef.current = true;
     } else {
-      const posLerp = cameraMode === "pov" ? expDamp(20, dt) : expDamp(7.5, dt);
-      const lookLerp = cameraMode === "pov" ? expDamp(18, dt) : expDamp(9.5, dt);
-      camera.position.lerp(desiredPos, posLerp);
-      currentLook.current.lerp(desiredLook, lookLerp);
+      // Silky-smooth low-frequency scene glide (lateral X damped gently so carving across the slope feels like a stage!)
+      const posLerp = cameraMode === "pov" ? expDamp(18, dt) : expDamp(4.8, dt);
+      const lookLerp = cameraMode === "pov" ? expDamp(16, dt) : expDamp(5.2, dt);
+      if (cameraMode !== "pov" && s.phase !== "lift_load") {
+        camera.position.x += (desiredPos.x - camera.position.x) * expDamp(2.8, dt);
+        camera.position.y += (desiredPos.y - camera.position.y) * posLerp;
+        camera.position.z += (desiredPos.z - camera.position.z) * expDamp(7.5, dt);
+        currentLook.current.x += (desiredLook.x - currentLook.current.x) * expDamp(3.2, dt);
+        currentLook.current.y += (desiredLook.y - currentLook.current.y) * lookLerp;
+        currentLook.current.z += (desiredLook.z - currentLook.current.z) * expDamp(7.5, dt);
+      } else {
+        camera.position.lerp(desiredPos, posLerp);
+        currentLook.current.lerp(desiredLook, lookLerp);
+      }
       camera.lookAt(currentLook.current);
     }
 
+    // Locked constant FOV (zero speed-warping or boost-zoom pulsing!)
     if ("fov" in camera && typeof camera.fov === "number") {
-      const speedFovBoost = Math.min(9, Math.max(0, (s.speedMs - 16) * 0.48)) + (s.boostTimer > 0 ? 4.5 : 0);
-      const targetFov = (cameraMode === "pov" ? 80 : cameraMode === "wide" ? 60 : 58) + speedFovBoost;
+      const targetFov = cameraMode === "pov" ? 78 : cameraMode === "wide" ? 60 : 56;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
-        camera.fov += (targetFov - camera.fov) * expDamp(7.0, dt);
+        camera.fov += (targetFov - camera.fov) * expDamp(6.0, dt);
         camera.updateProjectionMatrix();
       }
     }
