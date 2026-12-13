@@ -126,6 +126,31 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
             ctx2d.fill();
           }
 
+          // Textured Jumps & Park Sweet-Spot Landings
+          for (const k of world.kickers) {
+            const dz = s.z - k.z;
+            if (dz < -rangeBehind - 40 || dz > rangeAhead + 25) continue;
+            const kx = toX(k.x - k.width * 0.5);
+            const kw = Math.max(4, k.width * scaleX);
+            const yTop = toY(k.z);
+            const yBot = toY(k.z - k.length);
+            ctx2d.fillStyle = "rgba(14, 165, 233, 0.35)";
+            ctx2d.fillRect(kx, yBot, kw, Math.max(2, yTop - yBot));
+            ctx2d.strokeStyle = "#f59e0b";
+            ctx2d.lineWidth = 2;
+            ctx2d.beginPath();
+            ctx2d.moveTo(kx, yBot);
+            ctx2d.lineTo(kx + kw, yBot);
+            ctx2d.stroke();
+
+            if (k.isParkJump && k.landingZStart !== undefined && k.landingZEnd !== undefined) {
+              const lyTop = toY(k.landingZStart);
+              const lyBot = toY(k.landingZEnd);
+              ctx2d.fillStyle = "rgba(16, 185, 129, 0.25)";
+              ctx2d.fillRect(kx - 1, lyBot, kw + 2, Math.max(3, lyTop - lyBot));
+            }
+          }
+
           // Park Rails
           ctx2d.lineWidth = 2.4;
           for (const r of world.rails) {

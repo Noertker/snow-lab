@@ -416,6 +416,88 @@ const JERRY_OUTFITS: { suit: string; accent: string }[] = [
   { suit: "#ef4444", accent: "#f8fafc" },
 ];
 
+export function generateParkCourse(): {
+  kickers: KickerRamp[];
+  rails: ParkRail[];
+} {
+  // Gnarshmallow-style Slopestyle Park:
+  // Flowing alternating Big-Air Jump Line + Jib Rail / Fun-Box / Rainbow Line!
+  const jumpSpecs: {
+    z: number;
+    offsetX: number;
+    width: number;
+    length: number;
+    height: number;
+    gapM: number;
+    landingLenM: number;
+  }[] = [
+    { z: -70, offsetX: -5, width: 9.0, length: 9.8, height: 1.55, gapM: 9.0, landingLenM: 16.0 },
+    { z: -175, offsetX: 5, width: 9.4, length: 10.4, height: 1.75, gapM: 10.5, landingLenM: 17.5 },
+    { z: -285, offsetX: -7, width: 9.8, length: 10.8, height: 1.9, gapM: 11.5, landingLenM: 18.0 },
+    { z: -395, offsetX: 6, width: 9.4, length: 10.4, height: 1.8, gapM: 11.0, landingLenM: 17.5 },
+    { z: -505, offsetX: -6, width: 10.2, length: 11.2, height: 2.0, gapM: 12.0, landingLenM: 19.0 },
+    { z: -618, offsetX: 4, width: 9.6, length: 10.6, height: 1.85, gapM: 11.0, landingLenM: 18.0 },
+    { z: -730, offsetX: -8, width: 10.4, length: 11.4, height: 2.05, gapM: 12.5, landingLenM: 19.0 },
+    { z: -842, offsetX: 6, width: 9.8, length: 10.8, height: 1.9, gapM: 11.5, landingLenM: 18.0 },
+    { z: -952, offsetX: -4, width: 10.6, length: 11.5, height: 2.1, gapM: 12.5, landingLenM: 19.0 },
+  ];
+
+  const kickers: KickerRamp[] = jumpSpecs.map((js, idx) => {
+    const x = Math.max(-24, Math.min(12, getTrailCenterX(js.z) + js.offsetX));
+    const lipZ = js.z - js.length;
+    return {
+      id: 200 + idx,
+      x,
+      z: js.z,
+      width: js.width,
+      length: js.length,
+      height: js.height,
+      landingZStart: lipZ - js.gapM,
+      landingZEnd: lipZ - js.gapM - js.landingLenM,
+      isParkJump: true,
+    };
+  });
+
+  // 12 Park Rails, Fun-Boxes & Rainbow Rails placed in clean companion jib lanes & link sections!
+  const railSpecs: {
+    z: number;
+    offsetX: number;
+    length: number;
+    style: ParkRail["style"];
+    color: string;
+  }[] = [
+    { z: -64, offsetX: 10, length: 20, style: "box", color: "#38bdf8" },
+    { z: -124, offsetX: -6, length: 22, style: "tube", color: "#facc15" },
+    { z: -172, offsetX: -11, length: 24, style: "rainbow", color: "#ec4899" },
+    { z: -234, offsetX: 7, length: 22, style: "box", color: "#22d3ee" },
+    { z: -282, offsetX: 10, length: 24, style: "tube", color: "#fb923c" },
+    { z: -344, offsetX: -8, length: 24, style: "rainbow", color: "#a855f7" },
+    { z: -454, offsetX: 6, length: 22, style: "box", color: "#34d399" },
+    { z: -504, offsetX: 11, length: 25, style: "tube", color: "#facc15" },
+    { z: -566, offsetX: -6, length: 24, style: "rainbow", color: "#ec4899" },
+    { z: -678, offsetX: 8, length: 24, style: "box", color: "#38bdf8" },
+    { z: -788, offsetX: -9, length: 24, style: "rainbow", color: "#a855f7" },
+    { z: -900, offsetX: 7, length: 24, style: "tube", color: "#fb923c" },
+  ];
+
+  const rails: ParkRail[] = railSpecs.map((rs, idx) => {
+    const rx = Math.max(-28, Math.min(14, getTrailCenterX(rs.z) + rs.offsetX));
+    return {
+      id: 50 + idx,
+      x: rx,
+      zStart: rs.z,
+      zEnd: rs.z - rs.length,
+      length: rs.length,
+      heightOffset: rs.style === "box" ? 0.68 : 0.86,
+      style: rs.style,
+      color: rs.color,
+      grinded: false,
+    };
+  });
+
+  return { kickers, rails };
+}
+
 export function generateBigMountainWindLips(): KickerRamp[] {
   // Natural alpine wind-lip jumps positioned cleanly on open snow aprons between cliff bands!
   const zSpots = [-195, -352, -512, -675, -838];
@@ -437,16 +519,22 @@ export function generateBigMountainWindLips(): KickerRamp[] {
 export function generateMountainWorld(
   config: MountainConfig,
   seed = 4207,
-  rideStyle: RideStyle = "all_mountain",
+  rideStyle: RideStyle = "big_mtn",
 ): MountainWorld {
   const rng = mulberry32(seed);
-  const isBigMountain = rideStyle !== "arcade";
-  const kickers = isBigMountain ? generateBigMountainWindLips() : generateKickers();
-  const cliffBands = isBigMountain ? generateBigMountainCliffBands(rideStyle === "chutes") : [];
+  const isBigMountain = rideStyle === "big_mtn";
+  const isPark = rideStyle === "park";
+  const parkCourse = isPark ? generateParkCourse() : null;
+  const kickers = isBigMountain
+    ? generateBigMountainWindLips()
+    : isPark
+      ? parkCourse!.kickers
+      : generateKickers();
+  const cliffBands = isBigMountain ? generateBigMountainCliffBands(true) : [];
 
-  // ── 1. Giant Slalom Racing Gates (ARCADE MODE ONLY — skipped on Big Mountain / Steep Chutes!) ──
+  // ── 1. Giant Slalom Racing Gates (ARCADE MODE ONLY!) ──
   const gates: RacingGate[] = [];
-  if (!isBigMountain) {
+  if (rideStyle === "arcade") {
     let gateId = 0;
     const gateSections = [
       { startZ: -135, count: 7, spacing: 34, sway: 9.5 },
@@ -474,9 +562,9 @@ export function generateMountainWorld(
     }
   }
 
-  // ── 2. Terrain Park Rails & Fun-Boxes (ARCADE MODE ONLY!) ─────────────────
-  const rails: ParkRail[] = [];
-  if (!isBigMountain) {
+  // ── 2. Terrain Park Rails & Fun-Boxes (PARK & ARCADE MODES!) ─────────────────
+  const rails: ParkRail[] = isPark ? [...parkCourse!.rails] : [];
+  if (rideStyle === "arcade") {
     const railSpecs: { z: number; offsetX: number; length: number; style: ParkRail["style"]; color: string }[] = [
       { z: -72, offsetX: -5, length: 18, style: "box", color: "#38bdf8" },
       { z: -315, offsetX: 8, length: 20, style: "tube", color: "#facc15" },
@@ -544,7 +632,7 @@ export function generateMountainWorld(
         });
       }
     }
-  } else {
+  } else if (rideStyle === "arcade") {
     // Arcade mode keeps classic granite rock chutes
     const isChutesPreset = config.preset === "chutes";
     const chuteZSpots = isChutesPreset
@@ -658,8 +746,10 @@ export function generateMountainWorld(
     }
   }
 
-  // Interior glade islands (higher-alpine sparser trees on Big Mountain so the rock faces & cliffs dominate!)
-  const interiorCount = Math.round((isBigMountain ? 72 : 135) * config.treeDensity);
+  // Interior glade islands (Park stays wide-open groomed slopestyle; Big Mtn sparse alpine; Arcade full glades!)
+  const interiorCount = isPark
+    ? 0
+    : Math.round((isBigMountain ? 72 : 135) * config.treeDensity);
   let attempts = 0;
   while (trees.length < interiorCount + 680 && attempts < interiorCount * 8) {
     attempts++;
@@ -701,8 +791,8 @@ export function generateMountainWorld(
     });
   }
 
-  // ── 4. Jerrys (ARCADE MODE ONLY — skipped on Big Mountain / Steep Chutes!) ──
-  const jerryCount = isBigMountain ? 0 : Math.round(26 * config.jerryDensity);
+  // ── 4. Jerrys (ARCADE MODE ONLY — skipped on Big Mountain & Park!) ──
+  const jerryCount = rideStyle === "arcade" ? Math.round(26 * config.jerryDensity) : 0;
   const jerrys: JerryAgent[] = [];
   const archetypes: JerryArchetype[] = ["pizza_weaver", "sideslip_scraper", "trail_stopper"];
   for (let i = 0; i < jerryCount; i++) {
@@ -749,8 +839,8 @@ export function generateMountainWorld(
     });
   }
 
-  // ── 5. Mountain Bears (Roaming the backcountry timberline aprons!) ────────
-  const bearCount = Math.max(3, Math.round((isBigMountain ? 4 : 7) * config.bearActivity));
+  // ── 5. Mountain Bears (Roaming timberline aprons — skipped in manicured Terrain Park!) ──
+  const bearCount = isPark ? 0 : Math.max(3, Math.round((isBigMountain ? 4 : 7) * config.bearActivity));
   const bears: BearAgent[] = [];
   for (let i = 0; i < bearCount; i++) {
     const t = (i + 0.65) / bearCount;
@@ -778,9 +868,9 @@ export function generateMountainWorld(
     });
   }
 
-  // ── 6. Snowball Power-Up Orbs ─────────────────────────────────────────────
+  // ── 6. Snowball Power-Up Orbs (Arcade & Big Mtn) ──────────────────────────
   const pickups: SnowballPickup[] = [];
-  const pickupCount = isBigMountain ? 10 : 16;
+  const pickupCount = isPark ? 0 : isBigMountain ? 8 : 16;
   for (let i = 0; i < pickupCount; i++) {
     const t = (i + 0.45) / pickupCount;
     const z = -65 - t * 970;

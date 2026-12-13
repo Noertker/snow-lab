@@ -203,7 +203,7 @@ export function RiderAndGear({
     const isLiftRide = s.phase === "lift_load" && s.liftProgress > 0.32;
 
     if (rootRef.current) {
-      rootRef.current.position.set(s.x, s.y + s.airHeightM, s.z);
+      rootRef.current.position.set(s.x, s.y + s.airHeightM + 0.045, s.z);
       rootRef.current.rotation.order = "YXZ";
 
       if (isWipeout) {
@@ -219,7 +219,8 @@ export function RiderAndGear({
         const grabMethodRoll =
           s.activeGrab === "method" ? 0.58 : s.activeGrab === "japan" ? -0.45 : 0;
 
-        rootRef.current.rotation.y = -s.headingRad + s.airSpinRad + speedCheckYaw + railYaw;
+        // Match mid-air spin sign with headingRad so ←/→ always spins in the exact direction you steer!
+        rootRef.current.rotation.y = -s.headingRad - s.airSpinRad + speedCheckYaw + railYaw;
         const totalChatter = Math.min(1, s.bumpChatter + s.overSpeedChatter * 0.85);
         const chatterPitch = totalChatter > 0.15 ? Math.sin(t * 28) * totalChatter * 0.16 : 0;
         const chatterRoll = totalChatter > 0.15 ? Math.cos(t * 24) * totalChatter * 0.14 : 0;

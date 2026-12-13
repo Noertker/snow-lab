@@ -104,7 +104,7 @@ export function MenuOverlays({
               <span className="discipline-icon">🎿</span>
               <div>
                 <strong>Skiing</strong>
-                <small>SPACE = Pole Plant Timing Boost on turn initiation</small>
+                <small>Hold SPACE to crouch &amp; tuck · Release SPACE to jump &amp; pop</small>
               </div>
             </button>
             <button
@@ -115,7 +115,7 @@ export function MenuOverlays({
               <span className="discipline-icon">🏂</span>
               <div>
                 <strong>Snowboarding</strong>
-                <small>SPACE = Hold &amp; Release Crouch Pump + Custom Shapes</small>
+                <small>Hold SPACE to crouch &amp; tuck · Release to ollie + Custom Shapes</small>
               </div>
             </button>
           </div>
@@ -123,26 +123,26 @@ export function MenuOverlays({
           {/* Riding Style & Course Layout Selector */}
           <div className="comp-section">
             <div className="comp-label-row">
-              <span>RIDING STYLE &amp; COURSE LAYOUT</span>
-              <span>Big Mountain &amp; Chutes = pure cliffs &amp; couloirs · Arcade = resort gates, rails &amp; Jerrys</span>
+              <span>COURSE MODE</span>
+              <span>Big Mtn = cliffs &amp; chutes · Park = slopestyle jumps &amp; rails · Arcade = gates &amp; Jerrys</span>
             </div>
             <div className="howto-primary">
               {(
                 [
                   {
-                    id: "all_mountain",
-                    title: "🏔️ Big Mountain",
-                    sub: "Steep wall faces, 6–9m cliff drops, straightline couloirs & exit speed-checks (no gates/Jerrys)",
+                    id: "big_mtn",
+                    title: "🏔️ Big Mtn",
+                    sub: "Steep wall faces, 6–9m cliff drops, straightline couloir chutes & alpine wind-lips",
                   },
                   {
-                    id: "chutes",
-                    title: "🪨 Steep Chutes",
-                    sub: "Ultra-technical couloirs, side-traverses & massive cliff drops at deliberate pace",
+                    id: "park",
+                    title: "🛹 Park",
+                    sub: "Slopestyle jumps & rails — square up your trajectory & release SPACE at the lip!",
                   },
                   {
                     id: "arcade",
-                    title: "⚡ Arcade (v1)",
-                    sub: "Classic fast resort course with GS gates, park rails, kickers & Jerrys",
+                    title: "⚡ Arcade",
+                    sub: "Classic fast resort course with GS gates, park rails, kickers, Jerrys & bears",
                   },
                 ] as { id: RideStyle; title: string; sub: string }[]
               ).map((st) => (
@@ -165,26 +165,26 @@ export function MenuOverlays({
               <div className="howto-card">
                 <span className="howto-step">1. CARVE &amp; CHECK</span>
                 <div className="howto-keys">
-                  <kbd>←</kbd><kbd>→</kbd> Carve · <kbd>↓</kbd> Speed Check
+                  <kbd>←</kbd><kbd>→</kbd> Carve/Spin · <kbd>↓</kbd> Speed Check
                 </div>
               </div>
               <div className="howto-card">
-                <span className="howto-step">2. {isSki ? "POLE PLANT" : "CROUCH PUMP"}</span>
+                <span className="howto-step">2. TUCK &amp; JUMP</span>
                 <div className="howto-keys">
-                  <kbd>SPACE</kbd> {isSki ? "Plant on Turn" : "Hold & Pop"}
+                  Hold <kbd>SPACE</kbd> Tuck · Release Jump
                 </div>
               </div>
               <div className="howto-card">
-                <span className="howto-step">3. PARK &amp; SNOWBALLS</span>
+                <span className="howto-step">3. AIR &amp; SNOWBALLS</span>
                 <div className="howto-keys">
-                  <kbd>A</kbd> Jump · <kbd>SPACE</kbd> Grab · <kbd>F</kbd> Snowball
+                  Air <kbd>SPACE</kbd> Grab · <kbd>↑</kbd>/<kbd>↓</kbd> Flip · <kbd>F</kbd> Throw
                 </div>
               </div>
             </div>
             <div className="howto-extra">
-              <span>🏁 Clear Red/Blue GS Gates</span>
-              <span>🛹 Ride Park Rails (+←/→ Boardslide)</span>
-              <span>❄️ Bonk Jerrys for Frost Shield</span>
+              <span>🦅 Drop Big Mtn Cliffs &amp; Chutes</span>
+              <span>🎯 Nail Park Lip Trajectory &amp; Rails</span>
+              <span>❄️ Bonk Chasing Bears &amp; Jerrys</span>
               <span>🚡 Finish in Base Lift Gate (+1,500)</span>
             </div>
           </div>

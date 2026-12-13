@@ -1,6 +1,6 @@
 export type Discipline = "ski" | "snowboard";
 
-export type RideStyle = "all_mountain" | "chutes" | "arcade";
+export type RideStyle = "big_mtn" | "park" | "arcade";
 
 export type MountainPresetId = "bluebird" | "moguls" | "chutes" | "powder" | "alpenglow" | "blizzard";
 
@@ -70,6 +70,8 @@ export interface MountainConfig {
   powderDepth: number;
   /** Mogul bump field intensity 0 (groomed) .. 1 (full zipper-line bumps run!) */
   mogulIntensity: number;
+  /** Optional live ride speed / pace scale multiplier (0.55 - 1.35, default 1.0) */
+  speedScale?: number;
   /** Tree density multiplier (0.5 - 1.5) */
   treeDensity: number;
   /** Jerry density multiplier (0.4 - 1.6) */
@@ -193,6 +195,10 @@ export interface KickerRamp {
   width: number;
   length: number;
   height: number;
+  /** Optional Park tabletop sweet-spot landing zone (downhill Z bounds) */
+  landingZStart?: number;
+  landingZEnd?: number;
+  isParkJump?: boolean;
 }
 
 export interface RacingGate {
@@ -365,6 +371,12 @@ export interface SnowSimState {
   activeGrab: GrabType;
   grabHoldSec: number;
   grabNameEarned: string;
+  lipPopBufferSec: number;
+  lipAlignment: number;
+  onJumpRamp: boolean;
+  activeLaunchKickerId: number;
+  lastLaunchQuality: "none" | "perfect" | "clean" | "skewed" | "knuckled";
+  sweetSpotsLanded: number;
 
   // Park Rail Grinding
   onRail: boolean;
