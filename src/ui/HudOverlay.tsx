@@ -319,9 +319,9 @@ export function HudOverlay({
             type="button"
             className="icon-btn"
             onClick={onResetToSummit}
-            title="Generate a brand new randomized run from the Summit Chairlift (R)"
+            title="Generate a brand new randomized run from the Summit Chairlift (N)"
           >
-            🎲 New Run (R)
+            🎲 New Run (N)
           </button>
 
           <button type="button" className="icon-btn" onClick={onOpenMenu}>

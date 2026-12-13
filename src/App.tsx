@@ -351,7 +351,7 @@ export function App() {
         inp.snowballTriggerCount += 1;
       }
 
-      if (code === "KeyR" && !e.repeat) {
+      if (code === "KeyN" && !e.repeat) {
         resetToSummit();
       }
 
