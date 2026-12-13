@@ -151,12 +151,12 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
             }
           }
 
-          // Park Rails
-          ctx2d.lineWidth = 2.4;
+          // Park Rails & Big Mtn Fallen Timber Logs
           for (const r of world.rails) {
             const dz = s.z - r.zStart;
             if (dz < -rangeBehind - 25 || dz > rangeAhead + 25) continue;
-            ctx2d.strokeStyle = r.color;
+            ctx2d.lineWidth = r.style === "log" ? 3.4 : 2.4;
+            ctx2d.strokeStyle = r.style === "log" ? "#78350f" : r.color;
             ctx2d.beginPath();
             ctx2d.moveTo(toX(r.x), toY(r.zStart));
             ctx2d.lineTo(toX(r.x), toY(r.zEnd));

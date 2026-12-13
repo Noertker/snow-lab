@@ -132,11 +132,22 @@ export function SkiLiftSystem({ config, world, simStateRef, simPaused = false }:
       g.rotation.y = isUphill ? 0 : Math.PI;
     }
 
-    // Dedicated physical 3D Boarding Chair that sweeps around the bullwheel & picks up the rider!
+    // Dedicated physical 3D Hero Chair: drops you off at Summit Unload & picks you up at Base Load!
     const bc = boardingChairRef.current;
     if (bc) {
       const s = simStateRef.current;
-      if (s.phase === "lift_load" || (s.phase === "finished" && s.caughtBaseLift)) {
+      if (s.phase === "lift_unload" && s.liftProgress < 0.45) {
+        // Summit Unload Chair glides right up behind the skier as they stand up & ski down the unload ramp!
+        bc.visible = true;
+        const u = Math.min(1, s.liftProgress / 0.45);
+        const cz = SUMMIT_LIFT_Z - 1.5 - u * 4.5;
+        const gY = sampleMountainHeight(LIFT_X, cz, config, world.kickers, world.cliffBands);
+        bc.position.set(LIFT_X + CABLE_HALF_SPAN, gY + 3.25, cz);
+        bc.rotation.y = Math.PI;
+        if (boardingBarRef.current) {
+          boardingBarRef.current.position.y = -1.42; // safety bar raised for unload!
+        }
+      } else if (s.phase === "lift_load" || (s.phase === "finished" && s.caughtBaseLift)) {
         bc.visible = true;
         const boardX = LIFT_X + CABLE_HALF_SPAN;
         const boardZ = BASE_LIFT_Z + 4.8;

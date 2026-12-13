@@ -31,9 +31,11 @@ function ParkRailMesh({
   config: MountainConfig;
   simCtxRef: React.MutableRefObject<SnowSimContext>;
 }) {
+  const isLog = rail.style === "log";
   const segments = useMemo(() => {
     const kickers = simCtxRef.current.world.kickers;
-    const steps = rail.style === "rainbow" ? 10 : 6;
+    const cliffBands = simCtxRef.current.world.cliffBands;
+    const steps = rail.style === "rainbow" ? 10 : isLog ? 8 : 6;
     const out: {
       midY: number;
       midZ: number;
@@ -45,36 +47,95 @@ function ParkRailMesh({
     for (let i = 0; i < steps; i++) {
       const z0 = rail.zStart - (rail.length * i) / steps;
       const z1 = rail.zStart - (rail.length * (i + 1)) / steps;
-      const y0 = sampleRailSurfaceY(rail, z0, config, kickers);
-      const y1 = sampleRailSurfaceY(rail, z1, config, kickers);
+      const y0 = sampleRailSurfaceY(rail, z0, config, kickers, cliffBands);
+      const y1 = sampleRailSurfaceY(rail, z1, config, kickers, cliffBands);
       const dz = z1 - z0;
       const dy = y1 - y0;
       const len = Math.hypot(dz, dy);
       const pitch = Math.atan2(dy, -dz);
       const midZ = (z0 + z1) * 0.5;
       const midY = (y0 + y1) * 0.5;
-      const groundY = sampleMountainHeight(rail.x, midZ, config, kickers);
+      const groundY = sampleMountainHeight(rail.x, midZ, config, kickers, cliffBands);
       out.push({ midY, midZ, len, pitch, groundY });
     }
     return out;
-  }, [rail, config, simCtxRef]);
+  }, [rail, config, simCtxRef, isLog]);
 
   const entryLip = useMemo(() => {
     const kickers = simCtxRef.current.world.kickers;
+    const cliffBands = simCtxRef.current.world.cliffBands;
     const zTop = rail.zStart + 3.4;
     const zBot = rail.zStart + 0.35;
-    const yTop = sampleMountainHeight(rail.x, zTop, config, kickers);
-    const yBot = sampleMountainHeight(rail.x, zBot, config, kickers) + 0.28;
+    const yTop = sampleMountainHeight(rail.x, zTop, config, kickers, cliffBands);
+    const yBot = sampleMountainHeight(rail.x, zBot, config, kickers, cliffBands) + 0.28;
     const pitch = Math.atan2(yBot - yTop, -(zBot - zTop));
     return {
       midY: (yTop + yBot) * 0.5 - 0.06,
       midZ: (zTop + zBot) * 0.5,
       len: Math.hypot(zBot - zTop, yBot - yTop),
       pitch,
+      stumpY: sampleMountainHeight(rail.x, rail.zStart + 0.3, config, kickers, cliffBands),
     };
   }, [rail, config, simCtxRef]);
 
   const isBox = rail.style === "box";
+
+  if (isLog) {
+    return (
+      <group>
+        {/* Snapped Pine Root-Wad / Broken Stump at Uphill End of the Fallen Log */}
+        <group position={[rail.x, entryLip.stumpY + 0.35, rail.zStart + 0.3]}>
+          <mesh rotation={[0.25, 0.4, 0.15]}>
+            <dodecahedronGeometry args={[0.62, 0]} />
+            <meshStandardMaterial color="#4a2e19" roughness={0.95} />
+          </mesh>
+          <mesh position={[0, 0.25, -0.35]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.36, 0.46, 0.4, 8]} />
+            <meshStandardMaterial color="#c9a57a" roughness={0.85} />
+          </mesh>
+        </group>
+
+        {/* Segmented Terrain-Following Fallen Alpine Timber Trunk! */}
+        {segments.map((seg, idx) => {
+          const taper = 1 - (idx / segments.length) * 0.24;
+          const r = 0.42 * taper;
+          return (
+            <group key={idx}>
+              <mesh
+                position={[rail.x, seg.midY - r * 0.55, seg.midZ]}
+                rotation={[seg.pitch + Math.PI / 2, 0, 0]}
+              >
+                <cylinderGeometry args={[r * 0.94, r, seg.len + 0.22, 9]} />
+                <meshStandardMaterial color={idx % 2 === 0 ? "#5c3a21" : "#4f311b"} roughness={0.93} />
+              </mesh>
+              {/* Subtle Snowy Cushion Banked Along the Sides of the Fallen Tree */}
+              <mesh
+                position={[rail.x, seg.groundY + 0.14, seg.midZ]}
+                rotation={[seg.pitch, 0, 0]}
+              >
+                <boxGeometry args={[r * 2.4, 0.34, seg.len + 0.12]} />
+                <meshStandardMaterial color="#eef6ff" roughness={0.84} />
+              </mesh>
+              {/* Broken Side Stub Branches sticking naturally out below the grind surface */}
+              {idx % 2 === 1 && (
+                <mesh
+                  position={[
+                    rail.x + (idx % 4 === 1 ? 1 : -1) * (r + 0.32),
+                    seg.midY - r * 0.7,
+                    seg.midZ,
+                  ]}
+                  rotation={[0.2, 0, (idx % 4 === 1 ? -1 : 1) * 1.15]}
+                >
+                  <cylinderGeometry args={[0.04, 0.09, 0.72, 5]} />
+                  <meshStandardMaterial color="#472b16" roughness={0.94} />
+                </mesh>
+              )}
+            </group>
+          );
+        })}
+      </group>
+    );
+  }
 
   return (
     <group>

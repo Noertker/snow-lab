@@ -791,19 +791,23 @@ export function stepSnowPhysics(
     launchSnowball(s, ctx, config);
   }
 
-  // ── 4A. PARK RAIL SLIDING MODE (SMOOTH SPINNING AT AIR SPEED + POP-OFF!) ──
+  // ── 4A. PARK RAIL & BACKCOUNTRY LOG SLIDING MODE (SMOOTH SPINNING + LATERAL DRIFT!) ──
   if (s.onRail) {
     const rail = ctx.world.rails.find((r) => r.id === s.activeRailId);
-    const railY = rail ? sampleRailSurfaceY(rail, s.z, config, ctx.world.kickers) : s.y;
+    const isLog = rail?.style === "log";
+    const railY = rail
+      ? sampleRailSurfaceY(rail, s.z, config, ctx.world.kickers, ctx.world.cliffBands)
+      : s.y;
     const groundY = sampleMountainHeight(s.x, s.z, config, ctx.world.kickers, ctx.world.cliffBands);
 
     if (!rail || s.z <= rail.zEnd) {
-      // Smooth exit off the end of the rail, preserving exact spin angle seamlessly into the air!
+      // Smooth exit off the end of the rail/log, preserving exact spin angle seamlessly into the air!
       s.onRail = false;
       s.activeRailId = -1;
       s.railCooldown = 0.55;
       const railSlopeVy = rail
-        ? ((sampleRailSurfaceY(rail, s.z - 0.5, config, ctx.world.kickers) - railY) / 0.5) * s.speedMs
+        ? ((sampleRailSurfaceY(rail, s.z - 0.5, config, ctx.world.kickers, ctx.world.cliffBands) - railY) / 0.5) *
+          s.speedMs
         : -s.speedMs * 0.3;
       s.airVy = railSlopeVy;
       s.airHeightM = Math.max(0.45, rail ? rail.heightOffset : 0.7);
@@ -820,23 +824,28 @@ export function stepSnowPhysics(
         rail.grinded = true;
         s.railsGrinded += 1;
       }
-      spawnBurst(ctx, s.x, s.y + 0.4, s.z, rail?.color ?? "#38bdf8", 1.1);
-      setBanner(s, `🛹 CLEAN RAIL EXIT! +${finishBonus}`, "boost", 1.45);
+      spawnBurst(ctx, s.x, s.y + 0.4, s.z, isLog ? "#d6b48c" : rail?.color ?? "#38bdf8", 1.1);
+      setBanner(
+        s,
+        isLog ? `🪵 CLEAN LOG SLIDE EXIT! +${finishBonus}` : `🛹 CLEAN RAIL EXIT! +${finishBonus}`,
+        "boost",
+        1.45,
+      );
       s.railTweakYaw = 0;
       s.railGrindSec = 0;
       s.railGrindPts = 0;
     } else {
-      // Natural steel rail slide: stay right where you touched down, damp residual lateral entry momentum,
+      // Natural steel rail / timber log slide: stay right where you touched down, damp residual lateral entry momentum,
       // spin freely at mid-air speed, and slip naturally off the edge if you came in with too much horizontal speed!
       s.railGrindSec += dt;
       s.speedMs = clamp(s.speedMs + 0.9 * dt, 9.5, 22);
       s.speedKmh = s.speedMs * 3.6;
       if (s.speedKmh > s.maxSpeedKmh) s.maxSpeedKmh = s.speedKmh;
 
-      // Lateral momentum from your jump-on approach slides naturally across the steel and damps with edge friction!
+      // Lateral momentum from your jump-on approach slides naturally across the rail/log and damps with edge friction!
       s.x += s.railVx * dt;
       s.railVx *= Math.exp(-3.2 * dt);
-      // Very subtle gentle rail-groove settling only once lateral drift is nearly damped (zero snap!)
+      // Very subtle gentle groove settling only once lateral drift is nearly damped (zero snap!)
       const offsetFromCenter = rail.x - s.x;
       if (Math.abs(s.railVx) < 0.45 && Math.abs(offsetFromCenter) < 0.55) {
         s.x += offsetFromCenter * expDamp(1.2, dt);
@@ -851,7 +860,7 @@ export function stepSnowPhysics(
       s.railTweakYaw += railSpinRate * dt;
       s.rollRad = s.edgeLean * 0.16 + clamp(s.railVx * 0.08, -0.22, 0.22);
 
-      const nextRailY = sampleRailSurfaceY(rail, s.z, config, ctx.world.kickers);
+      const nextRailY = sampleRailSurfaceY(rail, s.z, config, ctx.world.kickers, ctx.world.cliffBands);
       const nextGroundY = sampleMountainHeight(s.x, s.z, config, ctx.world.kickers, ctx.world.cliffBands);
       s.y = nextGroundY;
       s.airHeightM = Math.max(0.15, nextRailY - nextGroundY);
@@ -863,12 +872,12 @@ export function stepSnowPhysics(
       const styleMult = isSideways ? 1.55 : 1.0;
       s.railGrindPts += dt * 360 * styleMult;
 
-      // Periodic grind spark burst!
+      // Periodic grind spark / snow-bark burst!
       if (Math.floor(s.railGrindSec * 10) !== Math.floor((s.railGrindSec - dt) * 10)) {
-        spawnBurst(ctx, s.x, nextRailY + 0.05, s.z, "#fde047", 0.35);
+        spawnBurst(ctx, s.x, nextRailY + 0.05, s.z, isLog ? "#e7d4b5" : "#fde047", 0.35);
       }
 
-      // Hold SPACE to crouch on the rail; release SPACE (or tap A) to POP cleanly off!
+      // Hold SPACE to crouch on the rail/log; release SPACE (or tap A) to POP cleanly off!
       if (input.spaceDown) {
         s.crouchDepth += (0.88 - s.crouchDepth) * expDamp(12, dt);
         s.crouchCharge = Math.min(1.0, s.crouchCharge + dt * 2.4);
@@ -876,7 +885,7 @@ export function stepSnowPhysics(
         s.crouchDepth += (0.25 - s.crouchDepth) * expDamp(10, dt);
       }
 
-      const slipHalfW = rail.style === "box" ? 0.96 : 0.72;
+      const slipHalfW = rail.style === "box" ? 0.96 : isLog ? 0.86 : 0.72;
       const slippedOffEdge = Math.abs(s.x - rail.x) > slipHalfW;
       const poppedOff = spaceReleased || jumpTriggered;
 
@@ -885,7 +894,8 @@ export function stepSnowPhysics(
         s.activeRailId = -1;
         s.railCooldown = 0.6;
         const railSlopeVy =
-          ((sampleRailSurfaceY(rail, s.z - 0.5, config, ctx.world.kickers) - nextRailY) / 0.5) * s.speedMs;
+          ((sampleRailSurfaceY(rail, s.z - 0.5, config, ctx.world.kickers, ctx.world.cliffBands) - nextRailY) / 0.5) *
+          s.speedMs;
         const popVy = poppedOff ? (2.8 + s.crouchCharge * 1.6) * handling.pumpPopMult : 0;
         s.airVy = railSlopeVy + popVy;
         s.switchLaunch = s.isSwitch;
@@ -918,8 +928,12 @@ export function stepSnowPhysics(
           setBanner(
             s,
             poppedOff
-              ? `🛹 RAIL POP-OUT! +${popBonus} — SPIN & LAND!`
-              : `↗️ SLIPPED OFF RAIL! +${popBonus}`,
+              ? isLog
+                ? `🪵 LOG POP-OUT! +${popBonus} — SPIN & LAND!`
+                : `🛹 RAIL POP-OUT! +${popBonus} — SPIN & LAND!`
+              : isLog
+                ? `↗️ SLIPPED OFF LOG! +${popBonus}`
+                : `↗️ SLIPPED OFF RAIL! +${popBonus}`,
             poppedOff ? "boost" : "neutral",
             1.25,
           );
@@ -1028,7 +1042,7 @@ export function stepSnowPhysics(
       if (spaceReleased || jumpTriggered) {
         releaseJumpCharge = Math.max(0.32, s.crouchCharge);
         triggeredReleaseJump = true;
-        s.lipPopBufferSec = 0.28;
+        s.lipPopBufferSec = 0.48; // generous pre-lip buffer so releasing just before a lip NEVER gets dropped!
         s.pumpPulse = 1.0;
         if (terrain.mogulMask > 0.22) {
           s.mogulGroove = clamp(s.mogulGroove + 0.16 * terrain.mogulMask, 0, 1);
@@ -1306,6 +1320,7 @@ export function stepSnowPhysics(
 
   // ── 4F. BIG-MOUNTAIN CLIFF DROPS, PARK LIP TRAJECTORY, FLIPS & LANDINGS ──
   const newTerrain = sampleMountain(s.x, s.z, config, ctx.world.kickers, ctx.world.cliffBands);
+  const kickScale = clamp(config.jumpKickScale ?? 1.0, 0.6, 1.8);
   const wantPop = (triggeredReleaseJump || s.lipPopBufferSec > 0) && s.airHeightM <= 0.08 && s.airCooldown <= 0;
 
   if (s.airHeightM <= 0.05) {
@@ -1317,16 +1332,19 @@ export function stepSnowPhysics(
       s.airCooldown <= 0;
 
     const hitRampLip =
-      (newTerrain.kickerSlopeBoost > 0.68 ||
-        (terrain.kickerSlopeBoost > 0.36 && newTerrain.kickerSlopeBoost < 0.22) ||
-        (triggeredReleaseJump && activeRamp !== null && activeRamp.t >= 0.58)) &&
-      s.speedMs > 5.8 &&
+      (newTerrain.kickerSlopeBoost > 0.48 ||
+        (terrain.kickerSlopeBoost > 0.22 && newTerrain.kickerSlopeBoost < 0.14) ||
+        (activeRamp !== null && activeRamp.t >= 0.84) ||
+        (triggeredReleaseJump && activeRamp !== null && activeRamp.t >= 0.45)) &&
+      s.speedMs > 4.2 &&
       s.airCooldown <= 0;
 
     if (launchedOffCliff) {
       // Pure ballistic cliff takeoff: exact snow-surface tangent velocity (vx, vy, vz) from pre-edge terrain!
       const tangentVy = -(terrain.nx * s.vx + terrain.nz * s.vz) / Math.max(0.25, terrain.ny);
-      const legPop = wantPop ? (0.9 + Math.max(0.25, s.crouchCharge) * 0.9) * handling.pumpPopMult : 0;
+      const legPop = wantPop
+        ? (1.1 + Math.max(0.25, s.crouchCharge) * 1.1) * handling.pumpPopMult * kickScale
+        : 0;
       s.airLaunchY = prevRiderWorldY;
       s.inCliffDrop = true;
       s.switchLaunch = s.isSwitch;
@@ -1346,7 +1364,7 @@ export function stepSnowPhysics(
       s.crouchCharge = 0;
       setBanner(s, "🦅 CLEARING CLIFF! ←/→ SPIN · ↑/↓ FLIP · HOLD [SPACE] GRAB!", "boost", 1.35);
     } else if (hitRampLip) {
-      // PURE PHYSICS LAUNCH: exact 3D ramp surface tangent velocity × takeoff speed + human leg pop!
+      // PURE PHYSICS LAUNCH: exact 3D ramp surface tangent velocity × takeoff speed + scaled kick & leg pop!
       // Sample strictly on the ramp deck (0.65m uphill of sharp lip edge) so normal = true ramp pitch!
       const lipSampleZ = activeRamp
         ? Math.max(s.z, activeRamp.kicker.z - activeRamp.kicker.length + 0.65)
@@ -1364,16 +1382,23 @@ export function stepSnowPhysics(
       s.vz = -Math.cos(s.headingRad) * s.speedMs;
       const rampTangentVy =
         -(rampSample.nx * s.vx + rampSample.nz * s.vz) / Math.max(0.25, rampSample.ny);
+      // Apply user's live Jump Kick slider purely to the upward ramp kick delta above the base slope!
+      const effSlopeDeg =
+        ctx.world.cliffBands.length > 0 ? Math.max(31, config.slopeDeg + 5.5) : config.slopeDeg;
+      const baseSlopeVy =
+        -Math.tan((Math.min(36, effSlopeDeg) * Math.PI) / 180) * Math.max(0, -s.vz);
+      const rampKickDelta = Math.max(0, rampTangentVy - baseSlopeVy);
+      const scaledRampVy = baseSlopeVy + rampKickDelta * kickScale;
 
       const alignErr = Math.abs(s.headingRad);
       const isSquaredUp = alignErr < 0.24 && s.speedCheckBlend < 0.2;
       const isSlightlyOff = alignErr < 0.48 && s.speedCheckBlend < 0.35;
       const timedPop = wantPop;
       const popCharge = Math.max(0.35, releaseJumpCharge || s.crouchCharge);
-      // Realistic human knee-extension pop (0 if passive; crisp 1.1..2.2 m/s if releasing SPACE off the lip!)
+      // Default slight natural lip pop even if you don't manually release SPACE in time (extra pop when timed!)
       const legPop = timedPop
-        ? (1.1 + popCharge * 1.15) * handling.pumpPopMult * (isSquaredUp ? 1.0 : 0.65)
-        : 0;
+        ? (1.25 + popCharge * 1.15) * handling.pumpPopMult * kickScale * (isSquaredUp ? 1.0 : 0.68)
+        : 0.85 * handling.pumpPopMult * kickScale * (isSquaredUp ? 1.0 : 0.72);
 
       let launchQuality: SnowSimState["lastLaunchQuality"] = "clean";
       let offAxisNudge = 0;
@@ -1409,7 +1434,7 @@ export function stepSnowPhysics(
       s.switchLaunch = s.isSwitch;
       s.activeLaunchKickerId = activeRamp ? activeRamp.kicker.id : -1;
       s.lastLaunchQuality = launchQuality;
-      s.airVy = rampTangentVy + legPop;
+      s.airVy = scaledRampVy + legPop;
       s.airHeightM = Math.max(0.14, launchY - newTerrain.height + 0.08);
       s.airPeakHeightM = s.airHeightM;
       s.airSpinRad = offAxisNudge;
@@ -1425,14 +1450,15 @@ export function stepSnowPhysics(
         spawnBurst(ctx, s.x, launchY + 0.1, s.z, "#e0f2fe", 0.9);
       }
       setBanner(s, launchBanner, launchTone, 1.25);
-    } else if (triggeredReleaseJump && (!activeRamp || activeRamp.t < 0.35)) {
-      // Pure physics Ollie on snow: exact slope tangent velocity + human leg jump!
+    } else if (triggeredReleaseJump && (!activeRamp || activeRamp.t < 0.45)) {
+      // Pure physics Ollie on snow (never swallowed on ramp approach or right before a cliff lip!)
       const tangentVy =
         -(newTerrain.nx * s.vx + newTerrain.nz * s.vz) / Math.max(0.25, newTerrain.ny);
       const onRailLip = ctx.world.rails.some(
         (r) => s.z <= r.zStart + 5.2 && s.z >= r.zStart - 0.8 && Math.abs(s.x - r.x) < 2.2,
       );
-      const legPop = ((onRailLip ? 4.4 : 3.4) + releaseJumpCharge * 1.5) * handling.pumpPopMult;
+      const legPop =
+        ((onRailLip ? 4.4 : 3.4) + releaseJumpCharge * 1.5) * handling.pumpPopMult * (0.65 + kickScale * 0.35);
       s.airLaunchY = newTerrain.height;
       s.inCliffDrop = false;
       s.switchLaunch = s.isSwitch;
@@ -1509,6 +1535,8 @@ export function stepSnowPhysics(
 
         if (landedSideways || (landedMidFlip && difficulty !== "easy") || harshKnuckleCrash) {
           const degOff = Math.round((Math.max(yawMisalignRad, pitchMisalignRad) * 180) / Math.PI);
+          const fallPenalty = difficulty === "pro" ? 500 : difficulty === "easy" ? 200 : 350;
+          s.runScore = Math.max(0, s.runScore - fallPenalty);
           s.phase = "wipeout";
           s.wipeoutCause = "landing";
           s.wipeoutDuration = 1.45;
@@ -1522,10 +1550,10 @@ export function stepSnowPhysics(
           setBanner(
             s,
             harshKnuckleCrash
-              ? "💥 KNUCKLED SHORT! SQUARE UP & RELEASE [SPACE] AT THE LIP!"
+              ? `💥 KNUCKLED SHORT! -${fallPenalty} PTS · SQUARE UP & RELEASE [SPACE] AT LIP!`
               : landedMidFlip
-                ? `💥 LANDED MID-FLIP (${degOff}° OFF)! COMPLETE THE FLIP!`
-                : `💥 CAUGHT AN EDGE (${degOff}° OFF)! LAND STRAIGHT OR 180°/360°!`,
+                ? `💥 LANDED MID-FLIP (${degOff}° OFF)! -${fallPenalty} PTS`
+                : `💥 CAUGHT AN EDGE (${degOff}° OFF)! -${fallPenalty} PTS`,
             "warn",
             1.9,
           );
@@ -1692,12 +1720,17 @@ function triggerWipeout(
   }
 
   if (difficulty === "easy") {
+    const closePenalty = 150;
+    s.runScore = Math.max(0, s.runScore - closePenalty);
     s.speedMs = Math.max(7.5, s.speedMs * 0.68);
     spawnBurst(ctx, s.x, s.y + 0.6, s.z, "#e0f2fe", 0.8);
-    setBanner(s, `😅 CLOSE CALL (${cause.toUpperCase()}) — EASY MODE SAVED YOU!`, "warn", 1.25);
+    setBanner(s, `😅 CLOSE CALL (${cause.toUpperCase()}) · -${closePenalty} PTS`, "warn", 1.25);
     return;
   }
 
+  const basePenalty = cause === "bear" || cause === "moose" ? 500 : 400;
+  const fallPenalty = difficulty === "pro" ? basePenalty + 150 : basePenalty;
+  s.runScore = Math.max(0, s.runScore - fallPenalty);
   s.phase = "wipeout";
   s.wipeoutCause = cause;
   s.wipeoutDuration = cause === "bear" ? 1.8 : 1.4;
@@ -1708,7 +1741,7 @@ function triggerWipeout(
   s.crouchCharge = 0;
   s.boostTimer = 0;
   spawnBurst(ctx, s.x, s.y + 0.7, s.z, "#ffffff", 1.4);
-  setBanner(s, msg, "warn", 1.9);
+  setBanner(s, `${msg} (-${fallPenalty} PTS)`, "warn", 1.9);
 }
 
 function stepWorldEntities(
@@ -1724,56 +1757,74 @@ function stepWorldEntities(
   const { world, projectiles } = ctx;
   const ridingActive = s.phase === "riding";
 
-  // ── A. Park Rail Engagement & Solid Rail/Box Collision! ──
+  // ── A. Park Rail & Fallen Timber Log Engagement + Solid Collision! ──
   if (ridingActive && !s.onRail) {
     const riderWorldY = s.y + s.airHeightM;
     for (const r of world.rails) {
       if (s.z <= r.zStart + 0.9 && s.z >= r.zEnd - 0.3) {
         const dx = s.x - r.x;
         const absDx = Math.abs(dx);
-        const topHalfW = r.style === "box" ? 0.96 : 0.76;
-        const solidHalfW = r.style === "box" ? 0.82 : 0.44;
+        const isLog = r.style === "log";
+        const topHalfW = r.style === "box" ? 0.96 : isLog ? 0.94 : 0.76;
+        const solidHalfW = r.style === "box" ? 0.82 : isLog ? 0.56 : 0.44;
         if (absDx >= topHalfW) continue;
 
-        const railY = sampleRailSurfaceY(r, clamp(s.z, r.zEnd, r.zStart), config, world.kickers);
+        const railY = sampleRailSurfaceY(
+          r,
+          clamp(s.z, r.zEnd, r.zStart),
+          config,
+          world.kickers,
+          world.cliffBands,
+        );
         const heightOverRail = riderWorldY - railY;
 
-        // 1. Cleanly jumped onto the TOP surface of the rail/box!
+        // 1. Cleanly jumped or landed from a kicker onto the TOP surface of the rail / fallen timber log!
+        const maxTopBand = isLog ? 0.85 : 0.65;
         if (
           s.railCooldown <= 0 &&
           s.z >= r.zEnd + 1.2 &&
           s.airHeightM >= 0.16 &&
           heightOverRail >= -0.35 &&
-          heightOverRail <= 0.65
+          heightOverRail <= maxTopBand
         ) {
           if (s.airVy > 2.2 && heightOverRail > 0.1) continue;
 
+          const fromKicker = s.activeLaunchKickerId >= 0;
           // Seamlessly preserve your exact touch-down X position, lateral momentum & mid-air spin angle!
           s.onRail = true;
           s.activeRailId = r.id;
           s.railGrindSec = 0;
-          s.railGrindPts = 0;
+          s.railGrindPts = fromKicker && isLog ? 380 : 0;
           s.railTweakYaw = s.airSpinRad;
-          // Carry damped lateral approach momentum across the steel (too much sideways speed = slip off far edge!)
           s.railVx = clamp(s.vx * 0.45, -4.2, 4.2);
           s.edgeLean = steerInput * 0.6;
           s.headingRad = 0;
           s.airVy = 0;
           s.airSpinRad = 0;
+          s.activeLaunchKickerId = -1;
           s.wasAirborne = false;
           s.activeGrab = "none";
-          spawnBurst(ctx, s.x, railY + 0.08, s.z, "#fde047", 0.8);
-          setBanner(s, "🛹 ON THE RAIL! ←/→ SPIN · RELEASE [SPACE] POP OFF!", "boost", 1.3);
+          spawnBurst(ctx, s.x, railY + 0.08, s.z, isLog ? "#e7d4b5" : "#fde047", isLog ? 1.0 : 0.8);
+          setBanner(
+            s,
+            isLog
+              ? fromKicker
+                ? "🪵🔥 KICKER TO LOG SLIDE! +380 · ←/→ SPIN · RELEASE [SPACE] POP!"
+                : "🪵 LOG SLIDE! ←/→ SPIN · RELEASE [SPACE] POP OFF!"
+              : "🛹 ON THE RAIL! ←/→ SPIN · RELEASE [SPACE] POP OFF!",
+            "boost",
+            1.45,
+          );
           break;
         }
 
-        // 2. Solid physical collision if skiing on snow (or too low) straight into the rail/box/stanchions!
+        // 2. Solid physical collision if skiing on snow (or too low) straight into the rail/box/log!
         if (s.z <= r.zStart + 0.35 && absDx < solidHalfW && heightOverRail < -0.14) {
           const pushSide = dx >= 0 ? 1 : -1;
           s.x = r.x + pushSide * (solidHalfW + 0.28);
           s.vx = pushSide * Math.max(2.5, Math.abs(s.vx));
           s.headingRad = clamp(pushSide * 0.38, -0.65, 0.65);
-          spawnBurst(ctx, r.x + pushSide * solidHalfW, railY - 0.15, s.z, "#fde047", 0.9);
+          spawnBurst(ctx, r.x + pushSide * solidHalfW, railY - 0.15, s.z, isLog ? "#d6b48c" : "#fde047", 0.9);
 
           const headOnHit = absDx < solidHalfW * 0.68 && s.speedMs > 8.0;
           if (headOnHit && s.immunityTimer <= 0) {
@@ -1783,12 +1834,19 @@ function stepWorldEntities(
               ctx,
               "rock",
               difficulty,
-              "💥 SLAMMED INTO THE RAIL! RELEASE [SPACE] TO JUMP ONTO IT!",
+              isLog
+                ? "🪵 SLAMMED INTO A FALLEN LOG! JUMP [SPACE] ONTO IT!"
+                : "💥 SLAMMED INTO THE RAIL! RELEASE [SPACE] TO JUMP ONTO IT!",
             );
           } else {
             s.speedMs = Math.max(4.5, s.speedMs * 0.74);
             if (s.bannerTimer <= 0.2) {
-              setBanner(s, "🛹 BUMPED THE RAIL — JUMP [SPACE] ONTO IT!", "warn", 1.1);
+              setBanner(
+                s,
+                isLog ? "🪵 BUMPED THE LOG — JUMP [SPACE] TO GRIND IT!" : "🛹 BUMPED THE RAIL — JUMP [SPACE] ONTO IT!",
+                "warn",
+                1.1,
+              );
             }
           }
           break;

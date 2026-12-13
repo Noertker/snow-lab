@@ -70,8 +70,10 @@ export interface MountainConfig {
   powderDepth: number;
   /** Mogul bump field intensity 0 (groomed) .. 1 (full zipper-line bumps run!) */
   mogulIntensity: number;
-  /** Optional live ride speed / pace scale multiplier (0.55 - 1.35, default 1.0) */
+  /** Optional live ride speed / pace scale multiplier (0.55 - 1.50, default 1.0) */
   speedScale?: number;
+  /** Optional live jump lip kick & pop multiplier (0.60 - 1.80, default 1.0) */
+  jumpKickScale?: number;
   /** Tree density multiplier (0.5 - 1.5) */
   treeDensity: number;
   /** Jerry density multiplier (0.4 - 1.6) */
@@ -220,7 +222,7 @@ export interface ParkRail {
   zEnd: number; // downhill exit Z (more negative)
   length: number;
   heightOffset: number; // height above snow surface
-  style: "tube" | "box" | "rainbow";
+  style: "tube" | "box" | "rainbow" | "log";
   color: string;
   grinded: boolean;
 }

@@ -391,6 +391,21 @@ export function HudOverlay({
 
             <div className="control-row">
               <label>
+                <span>🚀 Jump Kick</span>
+                <strong>{(mountain.jumpKickScale ?? 1.0).toFixed(2)}×</strong>
+              </label>
+              <input
+                type="range"
+                min={0.6}
+                max={1.8}
+                step={0.05}
+                value={mountain.jumpKickScale ?? 1.0}
+                onChange={(e) => setMountain((m) => ({ ...m, jumpKickScale: Number(e.target.value) }))}
+              />
+            </div>
+
+            <div className="control-row">
+              <label>
                 <span>⛰️ Mogul Bump Field</span>
                 <strong>{Math.round((mountain.mogulIntensity ?? 0) * 100)}%</strong>
               </label>

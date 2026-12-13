@@ -267,7 +267,7 @@ export function sampleMountainHeight(
   const clampedZ = Math.max(-1180, Math.min(55, z));
   let baseDrop: number;
   if (clampedZ > 0) {
-    baseDrop = RUN_LENGTH * slopeTan + clampedZ * 0.065;
+    baseDrop = RUN_LENGTH * slopeTan + clampedZ * 0.18;
   } else if (clampedZ < RUN_END_Z) {
     const past = RUN_END_Z - clampedZ;
     baseDrop = -Math.min(past, 26) * 0.075 + Math.max(0, past - 26) * 0.02;
@@ -289,9 +289,10 @@ export function sampleMountainHeight(
   const absRelX = Math.abs(relX);
   const softBowl = isBigMtn ? 0 : Math.pow(Math.max(0, absRelX - 18) / 36, 2.0) * 5.8 * runMask;
 
-  // On Big Mountain / Steep Chutes, the ENTIRE skiable mountain tilts continuously as ONE dramatic
-  // steep alpine face sweeping down from the high +X chairlift ridge all the way across to the -X valley!
-  const ridgeBlend = smoothstep(-1115, -1045, clampedZ) * smoothstep(26, -10, clampedZ);
+  // On Big Mountain, the ENTIRE skiable mountain tilts continuously from the summit all the way down
+  // (keep ridgeBlend = 1.0 at the summit so the chairlift unload ramp ALWAYS slopes cleanly DOWNHILL!)
+  const baseFade = smoothstep(-1115, -1045, clampedZ);
+  const ridgeBlend = isBigMtn ? baseFade : baseFade * smoothstep(26, -10, clampedZ);
   const bigFaceCrossSlope = isBigMtn
     ? ((x + 36) * 0.44 + smoothstep(16, 48, x) * 14.0) * ridgeBlend
     : smoothstep(10, 44, x) * 18.5 * ridgeBlend;
@@ -402,9 +403,10 @@ export function sampleRailSurfaceY(
   z: number,
   config: MountainConfig,
   kickers: KickerRamp[],
+  cliffBands: CliffBand[] = EMPTY_CLIFFS,
 ): number {
   const t = Math.max(0, Math.min(1, (rail.zStart - z) / rail.length));
-  const groundY = sampleMountainHeight(rail.x, z, config, kickers);
+  const groundY = sampleMountainHeight(rail.x, z, config, kickers, cliffBands);
   const arch = rail.style === "rainbow" ? Math.sin(t * Math.PI) * 1.15 : 0;
   return groundY + rail.heightOffset + arch;
 }
@@ -573,9 +575,49 @@ export function generateMountainWorld(
     }
   }
 
-  // ── 2. Terrain Park Rails & Fun-Boxes (PARK & ARCADE MODES!) ─────────────────
+  // ── 2. Terrain Park Rails, Fun-Boxes & Big Mtn Fallen Timber Logs! ───────────
   const rails: ParkRail[] = isPark ? [...parkCourse!.rails] : [];
-  if (rideStyle === "arcade") {
+  if (isBigMountain) {
+    // 5 Big Fallen Timber Logs placed directly in the landing aprons of the Big Mtn kickers (kicker -> log slide!)
+    let logId = 300;
+    kickers.forEach((k, idx) => {
+      const lipZ = k.z - k.length;
+      const logZStart = lipZ - 11.5;
+      const logLen = 18 + (idx % 2) * 3;
+      const logX = Math.max(-30, Math.min(10, k.x + (idx % 2 === 0 ? 0.6 : -0.6)));
+      rails.push({
+        id: logId++,
+        x: logX,
+        zStart: logZStart,
+        zEnd: logZStart - logLen,
+        length: logLen,
+        heightOffset: 0.56,
+        style: "log",
+        color: "#6b4423",
+        grinded: false,
+      });
+    });
+    // Plus 3 standalone natural fallen backcountry logs on open snow aprons between cliff bands!
+    const standaloneLogs = [
+      { z: -142, offsetX: -4, length: 19 },
+      { z: -420, offsetX: 5, length: 20 },
+      { z: -768, offsetX: -6, length: 19 },
+    ];
+    standaloneLogs.forEach((sl) => {
+      const lx = Math.max(-30, Math.min(10, getTrailCenterX(sl.z) + sl.offsetX));
+      rails.push({
+        id: logId++,
+        x: lx,
+        zStart: sl.z,
+        zEnd: sl.z - sl.length,
+        length: sl.length,
+        heightOffset: 0.54,
+        style: "log",
+        color: "#5c3a21",
+        grinded: false,
+      });
+    });
+  } else if (rideStyle === "arcade") {
     const railSpecs: { z: number; offsetX: number; length: number; style: ParkRail["style"]; color: string }[] = [
       { z: -72, offsetX: -5, length: 18, style: "box", color: "#38bdf8" },
       { z: -156, offsetX: 9, length: 20, style: "tube", color: "#facc15" },

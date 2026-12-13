@@ -289,18 +289,11 @@ function SimulationRig({
     const worldReset = lastWorldVersionRef.current !== worldVersion;
     if (!initializedCamRef.current || worldReset) {
       lastWorldVersionRef.current = worldVersion;
-      if (!initializedCamRef.current) {
-        // Initial load: start high ABOVE the summit so we never start under snow!
-        camera.position.set(desiredPos.x - 10, desiredPos.y + 42, desiredPos.z - 18);
-        currentLook.current.copy(desiredLook);
-        camera.lookAt(currentLook.current);
-        initializedCamRef.current = true;
-      } else {
-        // Swoop cinematically DOWN from high above the summit into the run (never flying back through the mountain!)
-        camera.position.set(desiredPos.x - 14, desiredPos.y + 48, desiredPos.z - 22);
-        currentLook.current.set(desiredLook.x, desiredLook.y + 10, desiredLook.z);
-        camera.lookAt(currentLook.current);
-      }
+      // Start behind & high above the summit chairlift looking cleanly DOWN the mountain face!
+      camera.position.set(desiredPos.x, desiredPos.y + 24, desiredPos.z + 18);
+      currentLook.current.copy(desiredLook);
+      camera.lookAt(currentLook.current);
+      initializedCamRef.current = true;
     } else {
       // Silky-smooth low-frequency scene glide (lateral X damped gently so carving across the slope feels like a stage!)
       const posLerp = cameraMode === "pov" ? expDamp(18, dt) : expDamp(4.8, dt);
