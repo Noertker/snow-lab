@@ -13,7 +13,7 @@ import type {
   SnowSimState,
 } from "../sim/types";
 import { MOUNTAIN_PRESETS } from "../sim/mountainPresets";
-import { sampleMountainHeight } from "../sim/mountainField";
+import { sampleMountainHeight, setActiveTerrainShape } from "../sim/mountainField";
 import { type SnowSimContext, stepSnowPhysics } from "../sim/snowPhysics";
 import { SkyDome } from "./SkyDome";
 import { MountainTerrain } from "./MountainTerrain";
@@ -203,6 +203,7 @@ function SimulationRig({
 
   // Priority -1: physics & camera step FIRST every frame (zero 1-frame rider jitter!)
   useFrame((_, delta) => {
+    setActiveTerrainShape(simCtxRef.current.world.terrainShape);
     const dt = Math.min(delta, 0.08);
     let s = simStateRef.current;
 

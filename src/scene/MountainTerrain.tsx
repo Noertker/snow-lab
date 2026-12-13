@@ -18,6 +18,7 @@ import {
   getTrailCenterX,
   sampleMountain,
   sampleMountainHeight,
+  setActiveTerrainShape,
 } from "../sim/mountainField";
 import { MOUNTAIN_PRESETS } from "../sim/mountainPresets";
 
@@ -41,6 +42,7 @@ export function MountainTerrain({
 
   // ── 1. Displaced Alpine Snow Terrain Geometry with Groomed Corduroy, Moguls & Big-Mountain Cliff Faces ──
   const terrainGeo = useMemo(() => {
+    setActiveTerrainShape(world.terrainShape);
     const hasMoguls = (config.mogulIntensity ?? 0) > 0.15;
     const hasCliffs = world.cliffBands.length > 0;
     const segX = graphicsQuality === "high" ? (hasMoguls || hasCliffs ? 116 : 96) : hasMoguls || hasCliffs ? 82 : 64;
@@ -175,7 +177,7 @@ export function MountainTerrain({
     geo.setIndex(indices);
     geo.computeVertexNormals();
     return geo;
-  }, [config, world.kickers, world.cliffBands, graphicsQuality, preset.sky.snowTint, preset.sky.shadowTint]);
+  }, [config, world.seed, world.kickers, world.cliffBands, graphicsQuality, preset.sky.snowTint, preset.sky.shadowTint]);
 
   useEffect(() => {
     return () => terrainGeo.dispose();

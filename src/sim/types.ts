@@ -169,13 +169,14 @@ export interface RockChute {
 export interface CliffBand {
   id: number;
   z: number; // cliff cornice lip Z
-  dropHeightM: number; // vertical cliff face drop (5.0 - 9.5m)
+  dropHeightM: number; // vertical cliff face drop (5.0 - 9.8m)
   chuteX: number; // narrow straightline couloir slicing through this cliff band
   chuteWidth: number;
   dropZoneX: number; // primary wide cornice launch lip with powder landing below!
   dropZoneWidth: number;
   altDropZoneX: number; // secondary jumpable cornice drop lip on the opposite flank!
   altDropZoneWidth: number;
+  wigglePhase?: number; // per-seed serpentine cliff face contour phase
   dropped: boolean;
 }
 
@@ -357,7 +358,7 @@ export interface CompPlayer {
   runs: RunScoreBreakdown[];
 }
 
-export type GrabType = "none" | "indy" | "method" | "melon" | "tail" | "mute" | "japan";
+export type GrabType = "none" | "indy" | "method" | "melon" | "tail" | "mute" | "japan" | "iron_cross";
 
 export interface SnowSimState {
   phase: RiderPhase;

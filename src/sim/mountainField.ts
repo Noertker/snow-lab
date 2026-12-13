@@ -45,9 +45,36 @@ export interface TerrainSample {
   inCouloirChute: boolean;
 }
 
+export interface TerrainShape {
+  meanderFreq1: number;
+  meanderPhase1: number;
+  meanderAmp1: number;
+  meanderFreq2: number;
+  meanderPhase2: number;
+  meanderAmp2: number;
+  gladeFreq: number;
+  gladePhase: number;
+  midPitchPhase: number;
+  midPitchAmp: number;
+  rollerFreq1: number;
+  rollerPhase1: number;
+  rollerAmp1: number;
+  rollerFreq2: number;
+  rollerPhase2: number;
+  rollerAmp2: number;
+  spinePhase1: number;
+  spinePhase2: number;
+  spineAmp1: number;
+  spineAmp2: number;
+  spineDir: number;
+  undulPhase1: number;
+  undulPhase2: number;
+}
+
 export interface MountainWorld {
   seed: number;
   rideStyle: RideStyle;
+  terrainShape: TerrainShape;
   trees: TreeObstacle[];
   rocks: RockObstacle[];
   chutes: RockChute[];
@@ -79,76 +106,198 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+function createTerrainShape(rng: () => number): TerrainShape {
+  return {
+    meanderFreq1: 0.0068 + rng() * 0.0034,
+    meanderPhase1: rng() * Math.PI * 2,
+    meanderAmp1: 8.5 + rng() * 6.0,
+    meanderFreq2: 0.015 + rng() * 0.008,
+    meanderPhase2: rng() * Math.PI * 2,
+    meanderAmp2: 3.0 + rng() * 3.2,
+    gladeFreq: 0.0052 + rng() * 0.0028,
+    gladePhase: rng() * Math.PI * 2,
+    midPitchPhase: rng() * Math.PI * 2,
+    midPitchAmp: 3.5 + rng() * 4.0,
+    rollerFreq1: 0.044 + rng() * 0.018,
+    rollerPhase1: rng() * Math.PI * 2,
+    rollerAmp1: 0.95 + rng() * 1.1,
+    rollerFreq2: 0.095 + rng() * 0.036,
+    rollerPhase2: rng() * Math.PI * 2,
+    rollerAmp2: 0.35 + rng() * 0.5,
+    spinePhase1: rng() * Math.PI * 2,
+    spinePhase2: rng() * Math.PI * 2,
+    spineAmp1: 2.4 + rng() * 2.2,
+    spineAmp2: 1.0 + rng() * 1.2,
+    spineDir: rng() < 0.5 ? 1 : -1,
+    undulPhase1: rng() * Math.PI * 2,
+    undulPhase2: rng() * Math.PI * 2,
+  };
+}
+
+let activeTerrainShape: TerrainShape = createTerrainShape(mulberry32(4207));
+
+export function setActiveTerrainShape(shape?: TerrainShape): void {
+  if (shape) {
+    activeTerrainShape = shape;
+  }
+}
+
 /**
- * Natural meandering centerline of the groomed main run
+ * Natural meandering centerline of the groomed main run (randomized per seed!)
  */
-export function getTrailCenterX(z: number): number {
+export function getTrailCenterX(z: number, shape: TerrainShape = activeTerrainShape): number {
   const summitBlend = smoothstep(-75, 16, z);
   const baseBlend = smoothstep(-980, -1125, z);
   const meander =
-    Math.sin(z * 0.0085) * 11.5 +
-    Math.sin(z * 0.019 + 1.3) * 4.5;
+    Math.sin(z * shape.meanderFreq1 + shape.meanderPhase1) * shape.meanderAmp1 +
+    Math.sin(z * shape.meanderFreq2 + shape.meanderPhase2) * shape.meanderAmp2;
   return meander * (1 - summitBlend) * (1 - baseBlend) + LIFT_X * (summitBlend * 0.72 + baseBlend * 0.96);
 }
 
 /**
- * Secondary winding backcountry tree-glade corridor for deliberate line-finding!
+ * Secondary winding backcountry tree-glade corridor for deliberate line-finding (randomized per seed!)
  */
-export function getGladeCorridorX(z: number): number {
-  const main = getTrailCenterX(z);
-  const side = Math.sin(z * 0.0062 + 1.1) >= 0 ? -1 : 1;
-  return Math.max(-38, Math.min(12, main + side * (16 + Math.sin(z * 0.017) * 5.5)));
+export function getGladeCorridorX(z: number, shape: TerrainShape = activeTerrainShape): number {
+  const main = getTrailCenterX(z, shape);
+  const side = Math.sin(z * shape.gladeFreq + shape.gladePhase) >= 0 ? -1 : 1;
+  return Math.max(-38, Math.min(12, main + side * (16 + Math.sin(z * 0.017 + shape.gladePhase) * 5.5)));
+}
+
+const PARK_RAIL_COLORS = ["#38bdf8", "#facc15", "#fb923c", "#34d399", "#ec4899", "#22d3ee", "#a855f7"];
+
+function pickRailStyle(rng: () => number): ParkRail["style"] {
+  const r = rng();
+  if (r < 0.35) return "box";
+  if (r < 0.74) return "tube";
+  return "rainbow";
+}
+
+function overlapsKickerZone(
+  x: number,
+  zStart: number,
+  zEnd: number,
+  kickers: KickerRamp[],
+  padX = 4.6,
+  padUp = 6,
+  padDown = 16,
+): boolean {
+  for (const k of kickers) {
+    const kTop = k.z + padUp;
+    const kBot = (k.landingZEnd ?? k.z - k.length - padDown) - 4;
+    if (zEnd <= kTop && zStart >= kBot && Math.abs(x - k.x) < k.width * 0.5 + padX) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function overlapsRailZone(
+  x: number,
+  zStart: number,
+  zEnd: number,
+  rails: ParkRail[],
+  padX = 5.4,
+  padZ = 8,
+): boolean {
+  for (const r of rails) {
+    if (zEnd <= r.zStart + padZ && zStart >= r.zEnd - padZ && Math.abs(x - r.x) < padX) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function overlapsCliffZone(
+  zStart: number,
+  zEnd: number,
+  cliffBands: CliffBand[],
+  padUp = 10,
+  padDown = 26,
+): boolean {
+  for (const cb of cliffBands) {
+    if (zEnd <= cb.z + padUp && zStart >= cb.z - padDown) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
- * Sculpted Big-Air Park Kickers & Side Hits down the mountain
+ * Sculpted Big-Air Arcade Kickers & Side Hits down the mountain (13-16 randomized jumps!)
  */
-export function generateKickers(): KickerRamp[] {
-  const zSpots = [-95, -240, -405, -525, -645, -795, -945];
-  return zSpots.map((z, idx) => {
+export function generateKickers(rng: () => number = mulberry32(4207)): KickerRamp[] {
+  const count = 13 + Math.floor(rng() * 4);
+  const startZ = -56 - rng() * 14;
+  const endZ = -996 - rng() * 20;
+  const stepZ = (endZ - startZ) / (count - 1);
+  let side = rng() < 0.5 ? -1 : 1;
+
+  const kickers: KickerRamp[] = [];
+  for (let idx = 0; idx < count; idx++) {
+    const z = startZ + idx * stepZ + (rng() - 0.5) * 20;
     const center = getTrailCenterX(z);
-    const side = idx % 2 === 0 ? -1 : 1;
-    const x = Math.max(-30, Math.min(14, center + side * (7.5 + (idx % 3) * 3.0)));
-    return {
+    // Natural alternating rhythm with occasional surprise double-side hits
+    if (idx > 0 && rng() < 0.74) side = -side;
+    const offset = side * (4.0 + rng() * 11.5);
+    const x = Math.max(-30, Math.min(13, center + offset));
+    const width = 7.8 + rng() * 2.2;
+    const length = 9.8 + rng() * 2.4;
+    const height = 1.82 + rng() * 0.76;
+    kickers.push({
       id: idx,
       x,
       z,
-      width: 7.2,
-      length: 9.2,
-      height: 1.45 + (idx % 2) * 0.32,
-    };
-  });
+      width,
+      length,
+      height,
+    });
+  }
+  return kickers;
 }
 
 const DEFAULT_KICKERS = generateKickers();
 const EMPTY_CLIFFS: CliffBand[] = [];
 
 /**
- * Generates 8 dramatic Big-Mountain stepped granite cliff bands, each offering:
+ * Generates 7-9 dramatic Big-Mountain stepped granite cliff bands (procedurally randomized per seed!), each offering:
  *  - TWO wide jumpable snowy cornice cliff drops (left & right/center flanks!)
  *  - A steep narrow straightline snow couloir slicing cleanly through the cliff band
  */
-export function generateBigMountainCliffBands(isSteepChutes: boolean): CliffBand[] {
-  const zSpots = [-95, -215, -340, -470, -605, -740, -875, -1005];
-  return zSpots.map((z, idx) => {
+export function generateBigMountainCliffBands(
+  isSteepChutes: boolean,
+  rng: () => number = mulberry32(4207),
+): CliffBand[] {
+  const count = 7 + Math.floor(rng() * 3); // 7, 8, or 9 cliff bands per mountain!
+  const startZ = -88 - rng() * 22;
+  const endZ = -988 - rng() * 26;
+  const stepZ = (endZ - startZ) / (count - 1);
+  let chuteSide = rng() < 0.5 ? 1 : -1;
+
+  const bands: CliffBand[] = [];
+  for (let idx = 0; idx < count; idx++) {
+    const z = startZ + idx * stepZ + (rng() - 0.5) * 28;
     const center = getTrailCenterX(z);
-    const chuteSide = idx % 2 === 0 ? 1 : -1;
-    const chuteX = Math.max(-22, Math.min(10, center + chuteSide * (5.5 + (idx % 2) * 3.0)));
-    const dropZoneX = Math.max(-34, Math.min(12, chuteX - chuteSide * 16.5));
-    const altDropZoneX = Math.max(-36, Math.min(13, chuteX + chuteSide * 14.5));
-    return {
+    if (idx > 0 && rng() < 0.72) chuteSide = -chuteSide;
+    // Allow couloirs to slice near-center OR dramatically out on left/right flanks
+    const chuteOffset = rng() < 0.25 ? (rng() - 0.5) * 6 : chuteSide * (4.0 + rng() * 9.0);
+    const chuteX = Math.max(-23, Math.min(10, center + chuteOffset));
+    const dropZoneX = Math.max(-35, Math.min(12, chuteX - chuteSide * (14.0 + rng() * 5.0)));
+    const altDropZoneX = Math.max(-36, Math.min(13, chuteX + chuteSide * (12.0 + rng() * 4.5)));
+    bands.push({
       id: idx,
       z,
-      dropHeightM: (isSteepChutes ? 6.6 : 5.6) + (idx % 3) * 1.4,
+      dropHeightM: (isSteepChutes ? 5.8 : 5.2) + rng() * 4.4,
       chuteX,
-      chuteWidth: isSteepChutes ? 6.8 : 8.2,
+      chuteWidth: (isSteepChutes ? 6.0 : 7.4) + rng() * 2.2,
       dropZoneX,
-      dropZoneWidth: 16.0,
+      dropZoneWidth: 13.5 + rng() * 4.0,
       altDropZoneX,
-      altDropZoneWidth: 13.5,
+      altDropZoneWidth: 12.0 + rng() * 3.2,
+      wigglePhase: rng() * Math.PI * 2,
       dropped: false,
-    };
-  });
+    });
+  }
+  return bands;
 }
 
 function sampleCliffBandsOffset(
@@ -173,7 +322,7 @@ function sampleCliffBandsOffset(
     // Ramp length: steep 22m skiable snow couloir inside the chute, vs sheer 2.8m vertical rock cliff drop outside!
     const rampLen = 2.8 + chuteFactor * 20.5;
     // Slight organic serpentine curve along the cliff band edge so it looks like a natural alpine rock face
-    const edgeWiggle = Math.sin(x * 0.11 + cb.id * 2.1) * 2.2 * (1 - chuteFactor);
+    const edgeWiggle = Math.sin(x * 0.11 + (cb.wigglePhase ?? cb.id * 2.1)) * 2.2 * (1 - chuteFactor);
     const lipZ = cb.z + edgeWiggle;
     const step = smoothstep(lipZ - rampLen, lipZ, z); // 1 uphill of cliff .. 0 below cliff!
     totalDy += step * cb.dropHeightM;
@@ -265,6 +414,7 @@ export function sampleMountainHeight(
   const slopeTan = Math.tan((effectiveSlopeDeg * Math.PI) / 180);
 
   const clampedZ = Math.max(-1180, Math.min(55, z));
+  const shape = activeTerrainShape;
   let baseDrop: number;
   if (clampedZ > 0) {
     baseDrop = RUN_LENGTH * slopeTan + clampedZ * 0.18;
@@ -273,18 +423,19 @@ export function sampleMountainHeight(
     baseDrop = -Math.min(past, 26) * 0.075 + Math.max(0, past - 26) * 0.02;
   } else {
     const distFromBase = clampedZ - RUN_END_Z;
-    const midPitch = Math.sin((distFromBase / RUN_LENGTH) * Math.PI * 2.0) * 5.5;
+    const midPitch =
+      Math.sin((distFromBase / RUN_LENGTH) * Math.PI * 2.0 + shape.midPitchPhase) * shape.midPitchAmp;
     baseDrop = distFromBase * slopeTan + midPitch;
   }
 
   const runMask = smoothstep(8, -22, clampedZ) * smoothstep(-1118, -1065, clampedZ);
 
   const rollers =
-    (Math.sin(clampedZ * 0.052) * 1.45 +
-      Math.sin(clampedZ * 0.115 + 0.9) * 0.55) *
+    (Math.sin(clampedZ * shape.rollerFreq1 + shape.rollerPhase1) * shape.rollerAmp1 +
+      Math.sin(clampedZ * shape.rollerFreq2 + shape.rollerPhase2) * shape.rollerAmp2) *
     runMask;
 
-  const centerX = getTrailCenterX(clampedZ);
+  const centerX = getTrailCenterX(clampedZ, shape);
   const relX = x - centerX;
   const absRelX = Math.abs(relX);
   const softBowl = isBigMtn ? 0 : Math.pow(Math.max(0, absRelX - 18) / 36, 2.0) * 5.8 * runMask;
@@ -303,16 +454,16 @@ export function sampleMountainHeight(
     Math.pow(Math.max(0, x - (TRAIL_HALF_WIDTH + 6)) / 28, 1.45) * (isBigMtn ? 22.0 : 14.0);
   const mountainWalls = bigFaceCrossSlope + farLeftWall + farRightWall;
 
-  // Big-mountain diagonal snow spines & deep alpine wall faces when cliffBands are active!
+  // Big-mountain diagonal snow spines & deep alpine wall faces when cliffBands are active (randomized per seed!)
   const bigWallSpines = isBigMtn
-    ? (Math.sin(x * 0.065 + clampedZ * 0.024) * 3.4 +
-        Math.cos(x * 0.11 - clampedZ * 0.036) * 1.5) *
+    ? (Math.sin(x * 0.065 * shape.spineDir + clampedZ * 0.024 + shape.spinePhase1) * shape.spineAmp1 +
+        Math.cos(x * 0.11 - clampedZ * 0.036 * shape.spineDir + shape.spinePhase2) * shape.spineAmp2) *
       runMask
     : 0;
 
   const undulation =
-    (Math.sin(x * 0.075 + clampedZ * 0.031) * 0.85 +
-      Math.cos(x * 0.14 - clampedZ * 0.048) * 0.38) *
+    (Math.sin(x * 0.075 + clampedZ * 0.031 + shape.undulPhase1) * 0.85 +
+      Math.cos(x * 0.14 - clampedZ * 0.048 + shape.undulPhase2) * 0.38) *
     runMask;
 
   const kicker = sampleKickerOffset(x, clampedZ, kickers);
@@ -362,7 +513,10 @@ export function sampleMountain(
   const slopeRad = Math.acos(Math.max(-1, Math.min(1, ny)));
   const slopeDeg = (slopeRad * 180) / Math.PI;
 
-  const rollerWave = Math.cos(z * 0.052) * 0.65 + Math.cos(z * 0.115 + 0.9) * 0.35;
+  const shape = activeTerrainShape;
+  const rollerWave =
+    Math.cos(z * shape.rollerFreq1 + shape.rollerPhase1) * 0.65 +
+    Math.cos(z * shape.rollerFreq2 + shape.rollerPhase2) * 0.35;
   const rollerCompression = Math.max(0, Math.min(1, 0.5 + rollerWave * 0.5));
 
   const centerX = getTrailCenterX(z);
@@ -420,113 +574,133 @@ const JERRY_OUTFITS: { suit: string; accent: string }[] = [
   { suit: "#ef4444", accent: "#f8fafc" },
 ];
 
-export function generateParkCourse(): {
+export function generateParkCourse(rng: () => number = mulberry32(4207)): {
   kickers: KickerRamp[];
   rails: ParkRail[];
 } {
-  // Gnarshmallow-style Slopestyle Park:
-  // Flowing alternating Big-Air Jump Line + Jib Rail / Fun-Box / Rainbow Line!
-  const jumpSpecs: {
-    z: number;
-    offsetX: number;
-    width: number;
-    length: number;
-    height: number;
-    gapM: number;
-    landingLenM: number;
-  }[] = [
-    { z: -65, offsetX: -5, width: 10.6, length: 12.6, height: 2.15, gapM: 13.5, landingLenM: 20.0 },
-    { z: -185, offsetX: 5, width: 11.0, length: 13.2, height: 2.3, gapM: 14.5, landingLenM: 21.0 },
-    { z: -310, offsetX: -6, width: 11.4, length: 13.6, height: 2.45, gapM: 15.5, landingLenM: 22.0 },
-    { z: -435, offsetX: 6, width: 11.2, length: 13.4, height: 2.4, gapM: 15.0, landingLenM: 21.5 },
-    { z: -560, offsetX: -6, width: 11.6, length: 14.0, height: 2.55, gapM: 16.5, landingLenM: 22.5 },
-    { z: -688, offsetX: 5, width: 11.4, length: 13.8, height: 2.5, gapM: 16.0, landingLenM: 22.0 },
-    { z: -815, offsetX: -7, width: 11.8, length: 14.2, height: 2.65, gapM: 17.0, landingLenM: 23.0 },
-    { z: -942, offsetX: 4, width: 12.0, length: 14.5, height: 2.7, gapM: 17.5, landingLenM: 23.0 },
-  ];
+  // Gnarshmallow-style Slopestyle Park (procedurally randomized every run!):
+  // Flowing alternating Big-Air Jump Line (7-9 jumps) + 20-24 Jib Rail / Fun-Box / Rainbow Features!
+  const jumpCount = 7 + Math.floor(rng() * 3);
+  const jumpStartZ = -58 - rng() * 18;
+  const jumpEndZ = -930 - rng() * 28;
+  const jumpStepZ = (jumpEndZ - jumpStartZ) / (jumpCount - 1);
+  let jumpSide = rng() < 0.5 ? -1 : 1;
 
-  const kickers: KickerRamp[] = jumpSpecs.map((js, idx) => {
-    const x = Math.max(-24, Math.min(12, getTrailCenterX(js.z) + js.offsetX));
-    const lipZ = js.z - js.length;
-    return {
+  const kickers: KickerRamp[] = [];
+  for (let idx = 0; idx < jumpCount; idx++) {
+    const z = jumpStartZ + idx * jumpStepZ + (rng() - 0.5) * 26;
+    if (idx > 0 && rng() < 0.72) jumpSide = -jumpSide;
+    const offsetX = jumpSide * (3.5 + rng() * 6.5);
+    const x = Math.max(-24, Math.min(12, getTrailCenterX(z) + offsetX));
+    const prog = idx / (jumpCount - 1);
+    const width = 10.4 + prog * 1.1 + rng() * 1.2;
+    const length = 12.4 + prog * 1.4 + rng() * 1.2;
+    const height = 2.15 + prog * 0.45 + rng() * 0.32;
+    const gapM = 13.5 + prog * 3.5 + rng() * 2.0;
+    const landingLenM = 20.0 + prog * 2.5 + rng() * 1.8;
+    const lipZ = z - length;
+    kickers.push({
       id: 200 + idx,
       x,
-      z: js.z,
-      width: js.width,
-      length: js.length,
-      height: js.height,
-      landingZStart: lipZ - js.gapM,
-      landingZEnd: lipZ - js.gapM - js.landingLenM,
+      z,
+      width,
+      length,
+      height,
+      landingZStart: lipZ - gapM,
+      landingZEnd: lipZ - gapM - landingLenM,
       isParkJump: true,
-    };
-  });
+    });
+  }
 
-  // 22 Park Rails, Fun-Boxes & Rainbow Rails flowing down dual jib lanes & rhythm link sections!
-  const railSpecs: {
-    z: number;
-    offsetX: number;
-    length: number;
-    style: ParkRail["style"];
-    color: string;
-  }[] = [
-    { z: -48, offsetX: 8, length: 20, style: "box", color: "#38bdf8" },
-    { z: -86, offsetX: 11, length: 22, style: "tube", color: "#facc15" },
-    { z: -124, offsetX: -6, length: 22, style: "tube", color: "#fb923c" },
-    { z: -148, offsetX: 10, length: 20, style: "box", color: "#34d399" },
-    { z: -176, offsetX: -12, length: 24, style: "rainbow", color: "#ec4899" },
-    { z: -228, offsetX: 8, length: 22, style: "box", color: "#22d3ee" },
-    { z: -260, offsetX: -10, length: 22, style: "tube", color: "#facc15" },
-    { z: -292, offsetX: 11, length: 24, style: "rainbow", color: "#a855f7" },
-    { z: -344, offsetX: -8, length: 24, style: "rainbow", color: "#ec4899" },
-    { z: -376, offsetX: 9, length: 22, style: "box", color: "#38bdf8" },
-    { z: -414, offsetX: -11, length: 24, style: "tube", color: "#fb923c" },
-    { z: -468, offsetX: 7, length: 22, style: "box", color: "#34d399" },
-    { z: -508, offsetX: 12, length: 25, style: "tube", color: "#facc15" },
-    { z: -544, offsetX: -12, length: 22, style: "box", color: "#22d3ee" },
-    { z: -582, offsetX: 9, length: 24, style: "rainbow", color: "#ec4899" },
-    { z: -630, offsetX: -7, length: 22, style: "tube", color: "#fb923c" },
-    { z: -678, offsetX: 10, length: 24, style: "box", color: "#38bdf8" },
-    { z: -726, offsetX: -10, length: 24, style: "rainbow", color: "#a855f7" },
-    { z: -778, offsetX: 8, length: 22, style: "tube", color: "#facc15" },
-    { z: -832, offsetX: 11, length: 24, style: "box", color: "#34d399" },
-    { z: -886, offsetX: -8, length: 24, style: "rainbow", color: "#ec4899" },
-    { z: -938, offsetX: 10, length: 22, style: "tube", color: "#fb923c" },
-  ];
+  // 20-24 Randomized Park Rails, Fun-Boxes & Rainbow Rails flowing down dual jib lanes!
+  const railCount = 20 + Math.floor(rng() * 5);
+  const railStartZ = -44 - rng() * 10;
+  const railEndZ = -965 - rng() * 20;
+  const railStepZ = (railEndZ - railStartZ) / (railCount - 1);
+  const rails: ParkRail[] = [];
 
-  const rails: ParkRail[] = railSpecs.map((rs, idx) => {
-    const rx = Math.max(-28, Math.min(14, getTrailCenterX(rs.z) + rs.offsetX));
-    return {
-      id: 50 + idx,
-      x: rx,
-      zStart: rs.z,
-      zEnd: rs.z - rs.length,
-      length: rs.length,
-      heightOffset: rs.style === "box" ? 0.56 : 0.68,
-      style: rs.style,
-      color: rs.color,
+  for (let idx = 0; idx < railCount; idx++) {
+    const z = railStartZ + idx * railStepZ + (rng() - 0.5) * 16;
+    const length = 20 + Math.round(rng() * 6);
+    const zEnd = z - length;
+    const center = getTrailCenterX(z);
+
+    // Bias jib rail to the opposite lane from the nearest kicker so jump & jib lines run smoothly side-by-side
+    let nearestKickerX = center;
+    let bestDistZ = Infinity;
+    for (const k of kickers) {
+      const dz = Math.abs(k.z - z);
+      if (dz < bestDistZ) {
+        bestDistZ = dz;
+        nearestKickerX = k.x;
+      }
+    }
+    const preferredSide = nearestKickerX > center ? -1 : 1;
+
+    let chosenX: number | null = null;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const side = attempt < 5 ? preferredSide : attempt % 2 === 0 ? -preferredSide : preferredSide;
+      const candidateX = Math.max(-28, Math.min(14, center + side * (5.5 + rng() * 9.5)));
+      if (Math.abs(candidateX - LIFT_X) < 7.5) continue;
+      if (overlapsKickerZone(candidateX, z, zEnd, kickers, 4.2, 5, 10)) continue;
+      if (overlapsRailZone(candidateX, z, zEnd, rails, 5.2, 7)) continue;
+      chosenX = candidateX;
+      break;
+    }
+    if (chosenX === null) continue;
+
+    const style = pickRailStyle(rng);
+    const color = PARK_RAIL_COLORS[Math.floor(rng() * PARK_RAIL_COLORS.length)];
+    rails.push({
+      id: 50 + rails.length,
+      x: chosenX,
+      zStart: z,
+      zEnd,
+      length,
+      heightOffset: style === "box" ? 0.56 : 0.68,
+      style,
+      color,
       grinded: false,
-    };
-  });
+    });
+  }
 
   return { kickers, rails };
 }
 
-export function generateBigMountainWindLips(): KickerRamp[] {
-  // Natural alpine wind-lip jumps positioned cleanly on open snow aprons between cliff bands!
-  const zSpots = [-195, -352, -512, -675, -838];
-  return zSpots.map((z, idx) => {
+export function generateBigMountainWindLips(
+  cliffBands: CliffBand[],
+  rng: () => number = mulberry32(4207),
+): KickerRamp[] {
+  // 6 Natural alpine wind-lip kickers placed cleanly on open snow aprons BETWEEN consecutive cliff bands!
+  const kickers: KickerRamp[] = [];
+  const gapIndices = Array.from({ length: Math.max(0, cliffBands.length - 1) }, (_, i) => i);
+  // Shuffle gap order slightly or pick 6 of the 7 inter-cliff snow aprons
+  const skipIdx = gapIndices.length > 6 ? Math.floor(rng() * gapIndices.length) : -1;
+  let side = rng() < 0.5 ? -1 : 1;
+
+  for (let i = 0; i < gapIndices.length; i++) {
+    if (i === skipIdx) continue;
+    const upper = cliffBands[i];
+    const lower = cliffBands[i + 1];
+    // Safe open snow apron window: below upper cliff landing (upper.z - 28) and high enough above lower cliff lip for a kicker + fallen log landing!
+    const minZ = lower.z + 44;
+    const maxZ = upper.z - 28;
+    if (maxZ <= minZ + 6) continue;
+
+    const z = minZ + (maxZ - minZ) * (0.45 + rng() * 0.45);
     const center = getTrailCenterX(z);
-    const side = idx % 2 === 0 ? -1 : 1;
-    const x = Math.max(-28, Math.min(8, center + side * (8.0 + (idx % 2) * 3.5)));
-    return {
-      id: 100 + idx,
+    if (kickers.length > 0 && rng() < 0.78) side = -side;
+    const x = Math.max(-28, Math.min(8, center + side * (5.5 + rng() * 8.5)));
+    kickers.push({
+      id: 100 + kickers.length,
       x,
       z,
-      width: 8.6,
-      length: 10.2,
-      height: 2.05 + (idx % 2) * 0.35,
-    };
-  });
+      width: 8.2 + rng() * 1.4,
+      length: 9.8 + rng() * 1.4,
+      height: 2.05 + rng() * 0.52,
+    });
+  }
+  return kickers;
 }
 
 export function generateMountainWorld(
@@ -535,30 +709,152 @@ export function generateMountainWorld(
   rideStyle: RideStyle = "big_mtn",
 ): MountainWorld {
   const rng = mulberry32(seed);
+  // Randomize the entire mountain's sweeping S-curves, pitch headwalls, snow rollers & alpine spines!
+  const terrainShape = createTerrainShape(rng);
+  activeTerrainShape = terrainShape;
+
   const isBigMountain = rideStyle === "big_mtn";
   const isPark = rideStyle === "park";
-  const parkCourse = isPark ? generateParkCourse() : null;
+  const cliffBands = isBigMountain ? generateBigMountainCliffBands(true, rng) : [];
+  const parkCourse = isPark ? generateParkCourse(rng) : null;
   const kickers = isBigMountain
-    ? generateBigMountainWindLips()
+    ? generateBigMountainWindLips(cliffBands, rng)
     : isPark
       ? parkCourse!.kickers
-      : generateKickers();
-  const cliffBands = isBigMountain ? generateBigMountainCliffBands(true) : [];
+      : generateKickers(rng);
 
-  // ── 1. Giant Slalom Racing Gates (ARCADE MODE ONLY!) ──
+  // ── 1. Terrain Park Rails, Fun-Boxes, Arcade Rails (20!) & Big Mtn Fallen Timber Logs! ──
+  const rails: ParkRail[] = isPark ? [...parkCourse!.rails] : [];
+  if (isBigMountain) {
+    // Fallen Timber Logs placed directly in the landing aprons of the Big Mtn kickers (kicker -> log slide!)
+    let logId = 300;
+    kickers.forEach((k) => {
+      const lipZ = k.z - k.length;
+      const logZStart = lipZ - (10.5 + rng() * 2.5);
+      const logLen = 17 + Math.round(rng() * 5);
+      const logZEnd = logZStart - logLen;
+      // Don't hang a fallen tree right across a sheer vertical cliff face
+      if (overlapsCliffZone(logZStart, logZEnd, cliffBands, 6, 18)) return;
+      const logX = Math.max(-30, Math.min(10, k.x + (rng() - 0.5) * 1.8));
+      rails.push({
+        id: logId++,
+        x: logX,
+        zStart: logZStart,
+        zEnd: logZEnd,
+        length: logLen,
+        heightOffset: 0.56,
+        style: "log",
+        color: "#6b4423",
+        grinded: false,
+      });
+    });
+
+    // Plus 3-4 standalone natural fallen backcountry logs on open snow aprons between cliff bands!
+    const standaloneTarget = 3 + (rng() < 0.5 ? 1 : 0);
+    for (let sIdx = 0; sIdx < standaloneTarget; sIdx++) {
+      for (let attempt = 0; attempt < 14; attempt++) {
+        const z = -125 - rng() * 820;
+        const length = 18 + Math.round(rng() * 5);
+        const zEnd = z - length;
+        if (overlapsCliffZone(z, zEnd, cliffBands, 12, 24)) continue;
+        const lx = Math.max(-30, Math.min(10, getTrailCenterX(z) + (rng() - 0.5) * 24));
+        if (overlapsKickerZone(lx, z, zEnd, kickers, 5.5, 8, 22)) continue;
+        if (overlapsRailZone(lx, z, zEnd, rails, 6.5, 10)) continue;
+        rails.push({
+          id: logId++,
+          x: lx,
+          zStart: z,
+          zEnd,
+          length,
+          heightOffset: 0.54,
+          style: "log",
+          color: "#5c3a21",
+          grinded: false,
+        });
+        break;
+      }
+    }
+  } else if (rideStyle === "arcade") {
+    // 18-22 Randomized Arcade Rails, Fun-Boxes & Rainbow Rails!
+    const railCount = 18 + Math.floor(rng() * 5);
+    const railStartZ = -48 - rng() * 12;
+    const railEndZ = -1008 - rng() * 18;
+    const railStepZ = (railEndZ - railStartZ) / (railCount - 1);
+    for (let idx = 0; idx < railCount; idx++) {
+      const z = railStartZ + idx * railStepZ + (rng() - 0.5) * 18;
+      const length = 18 + Math.round(rng() * 7);
+      const zEnd = z - length;
+      const center = getTrailCenterX(z);
+
+      let chosenX: number | null = null;
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const candidateX = Math.max(-30, Math.min(14, center + (rng() * 2 - 1) * 15));
+        if (Math.abs(candidateX - LIFT_X) < 7.5) continue;
+        if (overlapsKickerZone(candidateX, z, zEnd, kickers, 4.6, 6, 16)) continue;
+        if (overlapsRailZone(candidateX, z, zEnd, rails, 5.4, 8)) continue;
+        chosenX = candidateX;
+        break;
+      }
+      if (chosenX === null) continue;
+
+      const style = pickRailStyle(rng);
+      const color = PARK_RAIL_COLORS[Math.floor(rng() * PARK_RAIL_COLORS.length)];
+      rails.push({
+        id: rails.length,
+        x: chosenX,
+        zStart: z,
+        zEnd,
+        length,
+        heightOffset: style === "box" ? 0.56 : 0.68,
+        style,
+        color,
+        grinded: false,
+      });
+    }
+  }
+
+  // ── 2. Giant Slalom Racing Gates (ARCADE MODE ONLY — randomized sections & clean clearance!) ──
   const gates: RacingGate[] = [];
   if (rideStyle === "arcade") {
     let gateId = 0;
     const gateSections = [
-      { startZ: -135, count: 7, spacing: 34, sway: 9.5 },
-      { startZ: -710, count: 7, spacing: 36, sway: 10.5 },
+      {
+        startZ: -115 - rng() * 45,
+        count: 7,
+        spacing: 32 + rng() * 6,
+        sway: 8.5 + rng() * 3.0,
+        startSide: rng() < 0.5 ? -1 : 1,
+      },
+      {
+        startZ: -645 - rng() * 65,
+        count: 7,
+        spacing: 33 + rng() * 6,
+        sway: 9.0 + rng() * 3.0,
+        startSide: rng() < 0.5 ? -1 : 1,
+      },
     ];
     for (const sec of gateSections) {
       for (let i = 0; i < sec.count; i++) {
         const z = sec.startZ - i * sec.spacing;
+        if (z < -1035) continue;
         const center = getTrailCenterX(z);
-        const side = i % 2 === 0 ? -1 : 1;
-        const gx = Math.max(-28, Math.min(14, center + side * sec.sway));
+        const side = i % 2 === 0 ? sec.startSide : -sec.startSide;
+        let gx = Math.max(-26, Math.min(9.5, center + side * sec.sway));
+        // Nudge gate gently sideways if it collides with a kicker or rail!
+        if (
+          overlapsKickerZone(gx, z + 4, z - 4, kickers, 6.0, 5, 10) ||
+          overlapsRailZone(gx, z + 4, z - 4, rails, 6.0, 5)
+        ) {
+          const altX = Math.max(-26, Math.min(9.5, center - side * (sec.sway * 0.7)));
+          if (
+            !overlapsKickerZone(altX, z + 4, z - 4, kickers, 6.0, 5, 10) &&
+            !overlapsRailZone(altX, z + 4, z - 4, rails, 6.0, 5)
+          ) {
+            gx = altX;
+          } else {
+            continue;
+          }
+        }
         gates.push({
           id: gateId,
           x: gx,
@@ -573,79 +869,6 @@ export function generateMountainWorld(
         gateId++;
       }
     }
-  }
-
-  // ── 2. Terrain Park Rails, Fun-Boxes & Big Mtn Fallen Timber Logs! ───────────
-  const rails: ParkRail[] = isPark ? [...parkCourse!.rails] : [];
-  if (isBigMountain) {
-    // 5 Big Fallen Timber Logs placed directly in the landing aprons of the Big Mtn kickers (kicker -> log slide!)
-    let logId = 300;
-    kickers.forEach((k, idx) => {
-      const lipZ = k.z - k.length;
-      const logZStart = lipZ - 11.5;
-      const logLen = 18 + (idx % 2) * 3;
-      const logX = Math.max(-30, Math.min(10, k.x + (idx % 2 === 0 ? 0.6 : -0.6)));
-      rails.push({
-        id: logId++,
-        x: logX,
-        zStart: logZStart,
-        zEnd: logZStart - logLen,
-        length: logLen,
-        heightOffset: 0.56,
-        style: "log",
-        color: "#6b4423",
-        grinded: false,
-      });
-    });
-    // Plus 3 standalone natural fallen backcountry logs on open snow aprons between cliff bands!
-    const standaloneLogs = [
-      { z: -142, offsetX: -4, length: 19 },
-      { z: -420, offsetX: 5, length: 20 },
-      { z: -768, offsetX: -6, length: 19 },
-    ];
-    standaloneLogs.forEach((sl) => {
-      const lx = Math.max(-30, Math.min(10, getTrailCenterX(sl.z) + sl.offsetX));
-      rails.push({
-        id: logId++,
-        x: lx,
-        zStart: sl.z,
-        zEnd: sl.z - sl.length,
-        length: sl.length,
-        heightOffset: 0.54,
-        style: "log",
-        color: "#5c3a21",
-        grinded: false,
-      });
-    });
-  } else if (rideStyle === "arcade") {
-    const railSpecs: { z: number; offsetX: number; length: number; style: ParkRail["style"]; color: string }[] = [
-      { z: -72, offsetX: -5, length: 18, style: "box", color: "#38bdf8" },
-      { z: -156, offsetX: 9, length: 20, style: "tube", color: "#facc15" },
-      { z: -235, offsetX: -8, length: 20, style: "box", color: "#34d399" },
-      { z: -315, offsetX: 8, length: 20, style: "tube", color: "#facc15" },
-      { z: -390, offsetX: 10, length: 22, style: "rainbow", color: "#a855f7" },
-      { z: -455, offsetX: -9, length: 22, style: "rainbow", color: "#ec4899" },
-      { z: -560, offsetX: 6, length: 20, style: "box", color: "#22d3ee" },
-      { z: -618, offsetX: -7, length: 22, style: "tube", color: "#fb923c" },
-      { z: -725, offsetX: 9, length: 20, style: "box", color: "#38bdf8" },
-      { z: -805, offsetX: -9, length: 22, style: "tube", color: "#facc15" },
-      { z: -870, offsetX: -12, length: 21, style: "rainbow", color: "#a855f7" },
-      { z: -992, offsetX: 4, length: 19, style: "box", color: "#34d399" },
-    ];
-    railSpecs.forEach((rs, idx) => {
-      const rx = Math.max(-30, Math.min(14, getTrailCenterX(rs.z) + rs.offsetX));
-      rails.push({
-        id: idx,
-        x: rx,
-        zStart: rs.z,
-        zEnd: rs.z - rs.length,
-        length: rs.length,
-        heightOffset: rs.style === "box" ? 0.56 : 0.68,
-        style: rs.style,
-        color: rs.color,
-        grinded: false,
-      });
-    });
   }
 
   // ── 2B. Granite Rock Walls, Big-Mountain Couloir Chutes & Cliff Band Spires! ──
@@ -691,21 +914,31 @@ export function generateMountainWorld(
       }
     }
   } else if (rideStyle === "arcade") {
-    // Arcade mode keeps classic granite rock chutes
+    // Arcade mode keeps randomized granite rock chutes — strictly clear of kickers, rails & gates!
     const isChutesPreset = config.preset === "chutes";
-    const chuteZSpots = isChutesPreset
-      ? [-85, -185, -285, -390, -495, -605, -715, -830, -955]
-      : [-110, -255, -385, -515, -660, -815, -965];
+    const chuteCount = isChutesPreset ? 8 : 6;
+    const chuteStartZ = -105;
+    const chuteEndZ = -955;
+    const chuteStepZ = (chuteEndZ - chuteStartZ) / (chuteCount - 1);
 
-    for (let i = 0; i < chuteZSpots.length; i++) {
-      const z = chuteZSpots[i];
+    for (let i = 0; i < chuteCount; i++) {
+      const z = chuteStartZ + i * chuteStepZ + (rng() - 0.5) * 32;
       const center = getTrailCenterX(z);
-      const offset = (i % 2 === 0 ? -1 : 1) * (6.5 + (i % 3) * 2.8);
-      const chuteX = Math.max(-28, Math.min(11, center + offset));
-      const corridorW = isChutesPreset ? 7.6 + (i % 2) * 1.4 : 9.2 + (i % 2) * 1.8;
+      const corridorW = isChutesPreset ? 8.0 + rng() * 1.6 : 9.4 + rng() * 2.0;
+
+      let chuteX: number | null = null;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const side = rng() < 0.5 ? -1 : 1;
+        const candidateX = Math.max(-28, Math.min(11, center + side * (5.0 + rng() * 9.5)));
+        if (overlapsKickerZone(candidateX, z + 6, z - 6, kickers, corridorW * 0.5 + 4, 6, 14)) continue;
+        if (overlapsRailZone(candidateX, z + 6, z - 6, rails, corridorW * 0.5 + 4, 6)) continue;
+        chuteX = candidateX;
+        break;
+      }
+      if (chuteX === null) continue;
 
       chutes.push({
-        id: i,
+        id: chutes.length,
         x: chuteX,
         z,
         width: corridorW,
@@ -717,12 +950,15 @@ export function generateMountainWorld(
         const rz = 3.0 + rng() * 1.7;
         const ry = 2.5 + rng() * 2.2;
         const bx = chuteX + side * (corridorW * 0.5 + rx * 0.88);
+        const bz = z + (rng() - 0.5) * 2.4;
         if (Math.abs(bx - LIFT_X) < 5.5) continue;
+        if (overlapsKickerZone(bx, bz + rz, bz - rz, kickers, rx + 2.5, 4, 12)) continue;
+        if (overlapsRailZone(bx, bz + rz, bz - rz, rails, rx + 2.5, 4)) continue;
         rocks.push({
           id: rockId++,
           x: bx,
-          z: z + (rng() - 0.5) * 2.4,
-          y: sampleMountainHeight(bx, z, config, kickers, cliffBands),
+          z: bz,
+          y: sampleMountainHeight(bx, bz, config, kickers, cliffBands),
           rx,
           ry,
           rz,
@@ -902,12 +1138,12 @@ export function generateMountainWorld(
   const bearCount = isPark ? 0 : Math.max(3, Math.round((isBigMountain ? 4 : 7) * config.bearActivity));
   const bears: BearAgent[] = [];
   for (let i = 0; i < bearCount; i++) {
-    const t = (i + 0.65) / bearCount;
-    const z = -175 - t * 840 + (rng() - 0.5) * 24;
+    const t = (i + 0.4 + rng() * 0.35) / bearCount;
+    const z = -170 - t * 840 + (rng() - 0.5) * 28;
     const center = getTrailCenterX(z);
-    const side: 1 | -1 = i % 2 === 0 ? -1 : 1;
+    const side: 1 | -1 = rng() < 0.5 ? -1 : 1;
     const homeX = Math.max(-42, Math.min(40, center + side * (22 + rng() * 11)));
-    const isGrizzly = i % 3 !== 0;
+    const isGrizzly = rng() < 0.65;
     bears.push({
       id: i,
       x: homeX,
@@ -932,10 +1168,10 @@ export function generateMountainWorld(
   const mooseCount = isPark ? 0 : isBigMountain ? 4 : 6;
   const moose: MooseAgent[] = [];
   for (let i = 0; i < mooseCount; i++) {
-    const t = (i + 0.38) / mooseCount;
-    const z = -120 - t * 860 + (rng() - 0.5) * 18;
+    const t = (i + 0.3 + rng() * 0.35) / mooseCount;
+    const z = -120 - t * 860 + (rng() - 0.5) * 24;
     const center = getTrailCenterX(z);
-    const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
+    const side: 1 | -1 = rng() < 0.5 ? -1 : 1;
     const homeX = Math.max(-34, Math.min(18, center + side * (11 + rng() * 9)));
     moose.push({
       id: i,
@@ -959,10 +1195,10 @@ export function generateMountainWorld(
   const pickups: SnowballPickup[] = [];
   const pickupCount = isPark ? 0 : isBigMountain ? 8 : 16;
   for (let i = 0; i < pickupCount; i++) {
-    const t = (i + 0.45) / pickupCount;
+    const t = (i + 0.3 + rng() * 0.4) / pickupCount;
     const z = -65 - t * 970;
     const center = getTrailCenterX(z);
-    const side = i % 2 === 0 ? -1 : 1;
+    const side = rng() < 0.5 ? -1 : 1;
     const x = Math.max(-34, Math.min(26, center + side * (7 + rng() * 14)));
     pickups.push({
       id: i,
@@ -980,6 +1216,7 @@ export function generateMountainWorld(
   return {
     seed,
     rideStyle,
+    terrainShape,
     trees,
     rocks,
     chutes,

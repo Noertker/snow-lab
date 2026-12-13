@@ -315,8 +315,13 @@ export function HudOverlay({
             🛠️ Lab &amp; Shape
           </button>
 
-          <button type="button" className="icon-btn" onClick={onResetToSummit} title="Reset to Summit Chairlift (R)">
-            🚡 Summit (R)
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onResetToSummit}
+            title="Generate a brand new randomized run from the Summit Chairlift (R)"
+          >
+            🎲 New Run (R)
           </button>
 
           <button type="button" className="icon-btn" onClick={onOpenMenu}>

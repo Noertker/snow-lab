@@ -74,7 +74,8 @@ export function App() {
   } | null>(null);
 
   const [worldVersion, setWorldVersion] = useState(1);
-  const seedRef = useRef(4207);
+  const seedRef = useRef(Math.floor(Math.random() * 900000) + 1000);
+  const compTourSeedRef = useRef(seedRef.current);
   const simTimeRef = useRef(0);
   const processedRunIdRef = useRef(0);
 
@@ -113,11 +114,16 @@ export function App() {
       overrideMountain?: MountainConfig,
       overrideDiscipline?: GearConfig["discipline"],
       overrideRideStyle?: RideStyle,
+      overrideSeed?: number,
     ) => {
       const cfg = overrideMountain ?? mountain;
       const disc = overrideDiscipline ?? gear.discipline;
       const style = overrideRideStyle ?? rideStyle;
-      seedRef.current += 17;
+      if (typeof overrideSeed === "number") {
+        seedRef.current = overrideSeed;
+      } else {
+        seedRef.current = ((seedRef.current + Math.floor(Math.random() * 8000) + 137) % 999999) + 1000;
+      }
       const freshWorld = generateMountainWorld(cfg, seedRef.current, style);
       simCtxRef.current = createSnowSimContext(freshWorld);
       const best = simStateRef.current.bestScore;
@@ -142,9 +148,11 @@ export function App() {
   useEffect(() => {
     if (prevWorldKeyRef.current !== worldKey) {
       prevWorldKeyRef.current = worldKey;
-      resetToSummit(mountain, gear.discipline, rideStyle);
+      const compSeed =
+        gameMode === "comp" ? compTourSeedRef.current + currentRound * 7919 : undefined;
+      resetToSummit(mountain, gear.discipline, rideStyle, compSeed);
     }
-  }, [worldKey, mountain, gear.discipline, rideStyle, resetToSummit]);
+  }, [worldKey, mountain, gear.discipline, rideStyle, gameMode, currentRound, resetToSummit]);
 
   const handleSelectMountainPreset = useCallback(
     (id: MountainPresetId) => {
@@ -180,6 +188,7 @@ export function App() {
     }));
     const firstStage = COMP_STAGES[0];
     const firstCfg = { ...MOUNTAIN_PRESETS[firstStage.presetId].config };
+    compTourSeedRef.current = Math.floor(Math.random() * 900000) + 1000;
     setMountain(firstCfg);
     setRideStyle(firstStage.rideStyle);
     setGameMode("comp");
@@ -187,14 +196,18 @@ export function App() {
     setCurrentPlayerIdx(0);
     setCurrentRound(1);
     setLastRunResult(null);
-    resetToSummit(firstCfg, gear.discipline, firstStage.rideStyle);
+    resetToSummit(firstCfg, gear.discipline, firstStage.rideStyle, compTourSeedRef.current + 1 * 7919);
     setScreen("ready");
   }, [playerCount, playerNames, gear.discipline, resetToSummit]);
 
   const handleDropInReady = useCallback(() => {
-    resetToSummit();
+    if (gameMode === "comp") {
+      resetToSummit(undefined, undefined, undefined, compTourSeedRef.current + currentRound * 7919);
+    } else {
+      resetToSummit();
+    }
     setScreen("playing");
-  }, [resetToSummit]);
+  }, [gameMode, currentRound, resetToSummit]);
 
   const handleAdvanceFromSummary = useCallback(() => {
     if (gameMode === "free") {
@@ -215,20 +228,21 @@ export function App() {
     setRideStyle(stage.rideStyle);
     setCurrentPlayerIdx(nextIdx);
     setCurrentRound(nextRound);
-    resetToSummit(roundCfg, gear.discipline, stage.rideStyle);
+    resetToSummit(roundCfg, gear.discipline, stage.rideStyle, compTourSeedRef.current + nextRound * 7919);
     setScreen("ready");
   }, [gameMode, players, currentPlayerIdx, currentRound, gear.discipline, resetToSummit]);
 
   const handleRematch = useCallback(() => {
     const firstStage = COMP_STAGES[0];
     const firstCfg = { ...MOUNTAIN_PRESETS[firstStage.presetId].config };
+    compTourSeedRef.current = Math.floor(Math.random() * 900000) + 1000;
     setMountain(firstCfg);
     setRideStyle(firstStage.rideStyle);
     setPlayers((prev) => prev.map((p) => ({ ...p, runs: [] })));
     setCurrentPlayerIdx(0);
     setCurrentRound(1);
     setLastRunResult(null);
-    resetToSummit(firstCfg, gear.discipline, firstStage.rideStyle);
+    resetToSummit(firstCfg, gear.discipline, firstStage.rideStyle, compTourSeedRef.current + 1 * 7919);
     setScreen("ready");
   }, [gear.discipline, resetToSummit]);
 

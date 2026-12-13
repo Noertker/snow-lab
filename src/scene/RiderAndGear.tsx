@@ -143,6 +143,9 @@ export function RiderAndGear({
   const rightArmRef = useRef<Group>(null);
   const leftLegRef = useRef<Group>(null);
   const rightLegRef = useRef<Group>(null);
+  const leftSkiRef = useRef<Group>(null);
+  const rightSkiRef = useRef<Group>(null);
+  const skiCrossBlendRef = useRef(0);
   const gearGroupRef = useRef<Group>(null);
   const shieldRef = useRef<Mesh>(null);
   const sprayRef = useRef<InstancedMesh>(null);
@@ -237,15 +240,16 @@ export function RiderAndGear({
     }
 
     // ── Articulated Rider Stance, Crouch Pump, Mogul Knee Absorption, Pole Plant & Grabs ──
-    const crouch = Math.min(1, s.crouchDepth + s.mogulAbsorbPose * 0.58);
-    const pumpBounce = Math.sin(s.pumpPulse * Math.PI) * 0.22;
-    const isGrabbing = s.activeGrab !== "none";
-    const seatDip = isLiftRide ? 0.32 : 0;
+    const crouch = isLiftRide ? 0 : Math.min(1, s.crouchDepth + s.mogulAbsorbPose * 0.58);
+    const pumpBounce = isLiftRide ? 0 : Math.sin(s.pumpPulse * Math.PI) * 0.22;
+    const isGrabbing = !isLiftRide && s.activeGrab !== "none";
+    const seatDip = isLiftRide ? 0.3 : 0;
     const hipY = 0.94 - crouch * 0.28 + pumpBounce - (isGrabbing ? 0.2 : 0) - seatDip;
 
     if (bodyRef.current) {
       bodyRef.current.visible = !hideRiderBody;
       bodyRef.current.position.y = hipY;
+      bodyRef.current.position.z = isLiftRide ? 0.08 : 0;
       // Seated straight facing uphill on chairlift; otherwise snowboarders ride sideways & skiers face forward!
       bodyRef.current.rotation.y = isLiftRide
         ? 0
@@ -257,66 +261,70 @@ export function RiderAndGear({
     }
 
     if (torsoRef.current) {
-      const leanFwd = isLiftRide
-        ? -0.08
-        : 0.16 + crouch * 0.48 + (isGrabbing ? 0.52 : 0);
-      torsoRef.current.rotation.x = leanFwd;
+      // Right-hand rule around +X: positive rotation.x leans BACK (+Z), negative leans FORWARD (-Z)!
+      const torsoPitch = isLiftRide
+        ? 0.11 // relaxed upright lean gently BACK against the chairlift backrest!
+        : -(0.14 + crouch * 0.44 + (isGrabbing ? 0.36 : 0));
+      torsoRef.current.rotation.x = torsoPitch;
       torsoRef.current.rotation.z = isLiftRide ? 0 : -s.edgeLean * 0.18 * (s.isSwitch ? -1 : 1);
     }
 
     if (headRef.current) {
-      // Glance back over the shoulder downhill when skiing Switch!
-      headRef.current.rotation.y = isSki
-        ? s.isSwitch
-          ? (s.edgeLean >= 0 ? 1.15 : -1.15)
-          : s.edgeLean * 0.24
-        : s.isSwitch
-          ? -1.12
-          : 1.12;
-      headRef.current.rotation.x = -crouch * 0.24;
+      // Glance back over the shoulder downhill when skiing Switch; look calmly uphill on chairlift!
+      headRef.current.rotation.y = isLiftRide
+        ? 0
+        : isSki
+          ? s.isSwitch
+            ? (s.edgeLean >= 0 ? 1.15 : -1.15)
+            : s.edgeLean * 0.24
+          : s.isSwitch
+            ? -1.12
+            : 1.12;
+      headRef.current.rotation.x = isLiftRide ? -0.06 : crouch * 0.28;
     }
 
-    // Arms: Pole Plant Jab (Skiing), Grab Reach (Mid-Air), Rail Balance, or Snowball Throw!
+    // Arms: Chairlift Safety Bar, Grab Reach (Mid-Air), Rail Balance, or Skiing / Snowball Throw!
+    // Note: arm meshes extend along -Y, so POSITIVE rotation.x reaches FORWARD (-Z)!
     const poleActive = s.polePlantTimer > 0;
     const poleArc = poleActive ? Math.sin((s.polePlantTimer / 0.38) * Math.PI) : 0;
     const throwArc = s.throwAnimTimer > 0 ? Math.sin((s.throwAnimTimer / 0.34) * Math.PI) : 0;
 
     if (leftArmRef.current && rightArmRef.current) {
       if (isLiftRide) {
-        // Seated calmly with hands resting forward on the yellow chairlift safety bar!
-        leftArmRef.current.rotation.set(-0.78, 0, -0.14);
-        rightArmRef.current.rotation.set(-0.78, 0, 0.14);
+        // Seated calmly with hands resting FORWARD on the yellow chairlift safety bar!
+        leftArmRef.current.rotation.set(0.84, 0, -0.1);
+        rightArmRef.current.rotation.set(0.84, 0, 0.1);
       } else if (isGrabbing) {
-        // Reach down to grab edge / tail!
-        leftArmRef.current.rotation.set(-1.35, 0, -0.35);
-        rightArmRef.current.rotation.set(-0.5, 0, 1.05);
+        // Reach down to grab ski/board edge!
+        leftArmRef.current.rotation.set(1.05, 0, -0.35);
+        rightArmRef.current.rotation.set(0.45, 0, 1.05);
       } else if (s.onRail) {
         // Wide stylish park-rail balance arms
         const wobble = Math.sin(t * 9) * 0.22;
-        leftArmRef.current.rotation.set(-0.2, 0, -1.25 + wobble);
-        rightArmRef.current.rotation.set(-0.2, 0, 1.25 + wobble);
+        leftArmRef.current.rotation.set(0.25, 0, -1.25 + wobble);
+        rightArmRef.current.rotation.set(0.25, 0, 1.25 + wobble);
       } else if (isSki) {
         const leftJab = poleActive && s.polePlantSide === -1 ? poleArc : 0;
         const rightJab = poleActive && s.polePlantSide === 1 ? poleArc : 0;
         leftArmRef.current.rotation.set(
-          -0.45 - leftJab * 1.15,
+          0.42 + leftJab * 1.1,
           0,
           -0.28 - Math.abs(s.edgeLean) * 0.24 - leftJab * 0.22,
         );
         rightArmRef.current.rotation.set(
-          -0.45 - rightJab * 1.15 - throwArc * 1.45,
+          0.42 + rightJab * 1.1 + throwArc * 1.45,
           0,
           0.28 + Math.abs(s.edgeLean) * 0.24 + rightJab * 0.22,
         );
       } else {
         // Snowboarder surfy balance arms & deep crouch tuck
         leftArmRef.current.rotation.set(
-          -0.35 - crouch * 0.55,
+          0.35 + crouch * 0.45,
           0,
           -0.78 + crouch * 0.25 - s.edgeLean * 0.25,
         );
         rightArmRef.current.rotation.set(
-          -0.35 - crouch * 0.55 - throwArc * 1.45,
+          0.35 + crouch * 0.45 + throwArc * 1.45,
           0,
           0.78 - crouch * 0.25 - s.edgeLean * 0.25,
         );
@@ -324,16 +332,69 @@ export function RiderAndGear({
     }
 
     if (leftLegRef.current && rightLegRef.current) {
-      const kneeBend = 0.2 + crouch * 0.65 + (isGrabbing ? 0.72 : 0) + (isLiftRide ? 1.1 : 0);
-      leftLegRef.current.rotation.x = -kneeBend;
-      rightLegRef.current.rotation.x = -kneeBend;
-      // Japan Air crosses skis slightly!
-      if (isSki && s.activeGrab === "japan") {
-        leftLegRef.current.rotation.z = 0.35;
-        rightLegRef.current.rotation.z = -0.35;
+      const targetCross = isSki && isGrabbing && !isWipeout && !isLiftRide ? 1 : 0;
+      const crossRate = 1 - Math.exp(-15 * dt);
+      skiCrossBlendRef.current += (targetCross - skiCrossBlendRef.current) * crossRate;
+      const cb = skiCrossBlendRef.current;
+
+      if (isLiftRide) {
+        // Seated calmly on the bench: legs dangle naturally DOWN and slightly FORWARD off the front edge!
+        const dangleSwing = Math.sin(t * 2.1) * 0.045;
+        leftLegRef.current.rotation.set(0.32 + dangleSwing, 0, 0);
+        rightLegRef.current.rotation.set(0.32 - dangleSwing, 0, 0);
       } else {
-        leftLegRef.current.rotation.z = 0;
-        rightLegRef.current.rotation.z = 0;
+        const kneeBend = 0.16 + crouch * 0.55 + (isGrabbing ? (isSki ? 0.88 : 0.68) : 0);
+        leftLegRef.current.rotation.x = -kneeBend;
+        rightLegRef.current.rotation.x = -kneeBend;
+
+        if (isSki && cb > 0.005) {
+          // Pull knees & boots smoothly together into a crisp Iron Cross tuck!
+          leftLegRef.current.rotation.z = 0.28 * cb;
+          rightLegRef.current.rotation.z = -0.28 * cb;
+          leftLegRef.current.rotation.y = -0.28 * cb;
+          rightLegRef.current.rotation.y = 0.28 * cb;
+        } else {
+          leftLegRef.current.rotation.z = 0;
+          rightLegRef.current.rotation.z = 0;
+          leftLegRef.current.rotation.y = 0;
+          rightLegRef.current.rotation.y = 0;
+        }
+      }
+
+      // Ski orientation: dangle naturally under boots on chairlift, or cross into an ~88° Iron Cross on air grabs!
+      if (isSki && leftSkiRef.current && rightSkiRef.current) {
+        if (isLiftRide) {
+          // Dangle skis comfortably below the seated boots with tips slightly up
+          leftSkiRef.current.position.set(-0.2, 0.02, -0.18);
+          leftSkiRef.current.rotation.order = "XYZ";
+          leftSkiRef.current.rotation.set(0.14, 0, 0);
+
+          rightSkiRef.current.position.set(0.2, 0.02, -0.18);
+          rightSkiRef.current.rotation.order = "XYZ";
+          rightSkiRef.current.rotation.set(0.14, 0, 0);
+        } else {
+          const isFullCross = s.activeGrab === "iron_cross" || s.activeGrab === "japan";
+          const crossAngle = isFullCross ? 0.78 : 0.65; // ~90° vs ~75° X cross!
+          const liftY = isFullCross ? 0.36 : 0.30;
+          const backZ = isFullCross ? 0.25 : 0.19;
+          const pitchX = isFullCross ? -0.78 : -0.62;
+
+          leftSkiRef.current.position.set(
+            -0.22 * (1 - cb * 0.94),
+            0.03 + cb * liftY,
+            cb * backZ,
+          );
+          leftSkiRef.current.rotation.order = "XYZ";
+          leftSkiRef.current.rotation.set(pitchX * cb, -crossAngle * cb, 0);
+
+          rightSkiRef.current.position.set(
+            0.22 * (1 - cb * 0.94),
+            0.03 + cb * (liftY + 0.06), // cleanly stacked on top of left ski in the tilted plane!
+            cb * (backZ + 0.055),
+          );
+          rightSkiRef.current.rotation.order = "XYZ";
+          rightSkiRef.current.rotation.set(pitchX * cb, crossAngle * cb, 0);
+        }
       }
     }
 
@@ -444,7 +505,11 @@ export function RiderAndGear({
           {isSki ? (
             <group>
               {[-0.22, 0.22].map((sx, idx) => (
-                <group key={idx} position={[sx, 0.03, 0]}>
+                <group
+                  key={idx}
+                  ref={idx === 0 ? leftSkiRef : rightSkiRef}
+                  position={[sx, 0.03, 0]}
+                >
                   {/* Main Ski Plank */}
                   <mesh scale={[skiWidthM, 0.03, skiLenM]}>
                     <boxGeometry args={[1, 1, 1]} />
@@ -587,7 +652,7 @@ export function RiderAndGear({
                 <meshStandardMaterial color="#0f172a" roughness={0.7} />
               </mesh>
               {isSki && (
-                <group position={[0, -0.5, 0]} rotation={[0.55, 0, 0]}>
+                <group position={[0, -0.5, 0]} rotation={[-0.72, 0, 0]}>
                   <mesh position={[0, -0.54, 0]}>
                     <cylinderGeometry args={[0.014, 0.011, 1.18, 6]} />
                     <meshStandardMaterial color="#cbd5e1" metalness={0.7} roughness={0.25} />
@@ -611,7 +676,7 @@ export function RiderAndGear({
                 <meshStandardMaterial color="#0f172a" roughness={0.7} />
               </mesh>
               {isSki && (
-                <group position={[0, -0.5, 0]} rotation={[0.55, 0, 0]}>
+                <group position={[0, -0.5, 0]} rotation={[-0.72, 0, 0]}>
                   <mesh position={[0, -0.54, 0]}>
                     <cylinderGeometry args={[0.014, 0.011, 1.18, 6]} />
                     <meshStandardMaterial color="#cbd5e1" metalness={0.7} roughness={0.25} />

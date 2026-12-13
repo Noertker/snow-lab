@@ -9,6 +9,7 @@ import {
   SUMMIT_LIFT_Z,
   type MountainWorld,
   sampleMountainHeight,
+  setActiveTerrainShape,
 } from "../sim/mountainField";
 
 interface SkiLiftSystemProps {
@@ -23,6 +24,7 @@ const CABLE_HALF_SPAN = 1.65;
 const CABLE_CLEARANCE = 7.4;
 
 export function SkiLiftSystem({ config, world, simStateRef, simPaused = false }: SkiLiftSystemProps) {
+  setActiveTerrainShape(world.terrainShape);
   const summitWheelRef = useRef<Mesh>(null);
   const baseWheelRef = useRef<Mesh>(null);
   const chairRefs = useRef<(Group | null)[]>([]);
@@ -200,26 +202,6 @@ export function SkiLiftSystem({ config, world, simStateRef, simPaused = false }:
 
       {/* ════════════════════════════════════════════════════════════════════ */}
       {/* 1. SUMMIT SKI LIFT EXIT TERMINAL (Run Start)                         */}
-      {/* Dedicated Hero Boarding Chairlift Seat (physically picks up & carries the rider uphill!) */}
-      <group ref={boardingChairRef} visible={false}>
-        <mesh position={[0, -1.15, 0]}>
-          <cylinderGeometry args={[0.05, 0.05, 2.3, 6]} />
-          <meshStandardMaterial color="#334155" metalness={0.65} roughness={0.4} />
-        </mesh>
-        <mesh position={[0, -2.3, 0]}>
-          <boxGeometry args={[2.25, 0.16, 0.68]} />
-          <meshStandardMaterial color="#0ea5e9" roughness={0.5} />
-        </mesh>
-        <mesh position={[0, -1.86, -0.3]}>
-          <boxGeometry args={[2.25, 0.78, 0.14]} />
-          <meshStandardMaterial color="#0284c7" roughness={0.5} />
-        </mesh>
-        <mesh ref={boardingBarRef} position={[0, -1.96, 0.28]}>
-          <boxGeometry args={[2.1, 0.06, 0.06]} />
-          <meshStandardMaterial color="#facc15" roughness={0.38} />
-        </mesh>
-      </group>
-
       {/* ════════════════════════════════════════════════════════════════════ */}
       <group position={[LIFT_X, summitY, SUMMIT_LIFT_Z]}>
         {/* Concrete & Timber Terminal Support Columns */}

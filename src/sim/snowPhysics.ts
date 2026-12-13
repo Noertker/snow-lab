@@ -24,6 +24,7 @@ import {
   sampleMountain,
   sampleMountainHeight,
   sampleRailSurfaceY,
+  setActiveTerrainShape,
 } from "./mountainField";
 
 const SNOWBALL_MILESTONE_PTS = 1200;
@@ -104,62 +105,66 @@ interface RideStyleParams {
   boostTurnSnap: number;
   overSpeedThresholdMs: number; // above this while straight-lining -> chatter!
   chatterEnabled: boolean;
+  defaultKickMult: number; // per-mode baseline jump kick multiplier (Park = 1.5x!)
 }
 
 const RIDE_STYLE_PARAMS: Record<RideStyle, RideStyleParams> = {
   big_mtn: {
-    slopeGravityMult: 0.92,
-    maxCruiseMs: 22.8, // ~82 km/h natural freeride Big Mountain speed (matches 1.35x feel at 1.0x!)
-    boostMaxBonusMs: 2.0,
-    minCruiseMs: 5.5,
-    minBrakeMs: 1.4,
+    slopeGravityMult: 1.24,
+    maxCruiseMs: 29.2, // ~105 km/h fast freeride Big Mountain speed (32.5° face!)
+    boostMaxBonusMs: 2.8,
+    minCruiseMs: 7.0,
+    minBrakeMs: 1.5,
     maxHeadingRad: 2.25, // allows carving all the way back up the hill (up to ~39° uphill!)
     turnRateMult: 1.24,
     edgeRespMult: 1.2,
-    crossSlopeScrub: 0.42,
-    carveDragMult: 0.22,
+    crossSlopeScrub: 0.36,
+    carveDragMult: 0.2,
     brakeDragMult: 3.4,
     boostKickScale: 0.45,
     boostAccelScale: 0.4,
     boostTurnSnap: 1.2,
-    overSpeedThresholdMs: 22.2,
+    overSpeedThresholdMs: 27.5,
     chatterEnabled: true,
+    defaultKickMult: 1.12,
   },
   park: {
-    slopeGravityMult: 0.92,
-    maxCruiseMs: 21.0, // ~76 km/h smooth natural park in-run speed — pure speed + ramp angle clears booters!
-    boostMaxBonusMs: 2.2,
-    minCruiseMs: 5.5,
-    minBrakeMs: 1.4,
+    slopeGravityMult: 1.52, // ~1.5x+ stronger acceleration on the 17° groomed park slope!
+    maxCruiseMs: 28.5, // ~103 km/h fast slopestyle in-run speed to send big park booters!
+    boostMaxBonusMs: 2.8,
+    minCruiseMs: 7.5,
+    minBrakeMs: 1.8,
     maxHeadingRad: 2.25,
-    turnRateMult: 1.2,
-    edgeRespMult: 1.24,
-    crossSlopeScrub: 0.24,
-    carveDragMult: 0.18,
+    turnRateMult: 1.22,
+    edgeRespMult: 1.26,
+    crossSlopeScrub: 0.2,
+    carveDragMult: 0.15,
     brakeDragMult: 3.2,
-    boostKickScale: 0.45,
-    boostAccelScale: 0.4,
-    boostTurnSnap: 1.18,
+    boostKickScale: 0.5,
+    boostAccelScale: 0.45,
+    boostTurnSnap: 1.2,
     overSpeedThresholdMs: 99,
     chatterEnabled: false,
+    defaultKickMult: 1.5, // 1.5x default Park jump kick!
   },
   arcade: {
-    slopeGravityMult: 1.18,
-    maxCruiseMs: 24.5, // ~88 km/h brisk classic resort arcade pace!
-    boostMaxBonusMs: 3.5,
-    minCruiseMs: 5.8,
+    slopeGravityMult: 1.58,
+    maxCruiseMs: 31.0, // ~112 km/h high-speed arcade rip with punchy jumps & rails!
+    boostMaxBonusMs: 4.5,
+    minCruiseMs: 7.4,
     minBrakeMs: 1.6,
     maxHeadingRad: 2.25,
-    turnRateMult: 1.05,
-    edgeRespMult: 1.04,
-    crossSlopeScrub: 0.12,
-    carveDragMult: 0.16,
+    turnRateMult: 1.08,
+    edgeRespMult: 1.06,
+    crossSlopeScrub: 0.11,
+    carveDragMult: 0.15,
     brakeDragMult: 2.9,
     boostKickScale: 0.85,
     boostAccelScale: 0.85,
     boostTurnSnap: 1.22,
     overSpeedThresholdMs: 99,
     chatterEnabled: false,
+    defaultKickMult: 1.38,
   },
 };
 
@@ -381,6 +386,7 @@ const GRAB_LABELS: Record<GrabType, string> = {
   tail: "TAIL GRAB",
   mute: "MUTE GRAB",
   japan: "JAPAN AIR",
+  iron_cross: "IRON CROSS",
 };
 
 function selectGrabType(discipline: Discipline, input: ControlInput): GrabType {
@@ -392,8 +398,8 @@ function selectGrabType(discipline: Discipline, input: ControlInput): GrabType {
   }
   if (input.left || input.right) return "japan";
   if (input.down) return "tail";
-  if (input.up) return "indy";
-  return "mute";
+  if (input.up) return "mute";
+  return "iron_cross";
 }
 
 function launchSnowball(s: SnowSimState, ctx: SnowSimContext, config: MountainConfig) {
@@ -519,34 +525,38 @@ function finalizeRun(
     s.caughtBaseLift = true;
     awardPoints(s, 1500, false);
   }
-  // Faster descent earns a clear Speed Time Bonus (42s = max bonus, 92s+ = 0)
-  const timeNorm = clamp((92 - s.runTimeSec) / (92 - 42), 0, 1);
+  // Faster descent earns a clear Speed Time Bonus (52s = max bonus, 108s+ = 0)
+  const timeNorm = clamp((108 - s.runTimeSec) / (108 - 52), 0, 1);
   const timeBonus = Math.round(timeNorm * 1400);
   awardPoints(s, timeBonus, false);
 
   // Judges' Rating (0.0 – 10.0):
-  //   • Base: 2.0
-  //   • Points & Freestyle Tricks (up to 5.4 — straightlining without jumps/rails/cliffs can't beat sending it!)
-  //   • Fastest Run Time (up to 2.2 — faster descent directly improves your judge score)
-  //   • Base Chairlift Finish: +0.4
-  //   • Crash Deductions: -1.15 per crash (hurts judge rating sharply!)
-  const pointsScore = Math.min(3.4, (s.runScore / 6800) * 3.4);
+  //   • Base: 2.2
+  //   • Points (up to 3.5, scales smoothly up to 29,000 pts)
+  //   • Freestyle Tricks & Features (up to 2.8 — rewards grabs, rails/logs, cliffs, sweet spots, chutes & gates)
+  //   • Fast Run Time (up to 1.8 — 52s = 1.8, 80s = 0.9, 108s+ = 0)
+  //   • Base Chairlift Finish: +0.3
+  //   • Crash Deductions: -0.44 for each of first 4 crashes, -0.22 per extra crash (capped at -3.4)
+  const pointsScore = Math.min(3.5, (s.runScore / 29000) * 3.5);
   const trickScore = Math.min(
-    2.0,
-    s.airsLanded * 0.34 +
-      s.grabsLanded * 0.32 +
-      s.railsGrinded * 0.38 +
-      s.cliffsDropped * 0.48 +
-      s.sweetSpotsLanded * 0.42 +
-      s.chutesThreaded * 0.32 +
-      s.gatesCleared * 0.14 +
-      s.jerrysBonked * 0.16,
+    2.8,
+    s.airsLanded * 0.08 +
+      s.grabsLanded * 0.22 +
+      s.railsGrinded * 0.3 +
+      s.cliffsDropped * 0.42 +
+      s.sweetSpotsLanded * 0.34 +
+      s.chutesThreaded * 0.25 +
+      s.gatesCleared * 0.12 +
+      s.jerrysBonked * 0.14,
   );
-  const speedTimeScore = timeNorm * 2.2;
-  const liftFinishBonus = caughtLift ? 0.4 : 0;
-  const crashDeduction = Math.min(4.6, s.crashes * 1.15);
+  const speedTimeScore = timeNorm * 1.8;
+  const liftFinishBonus = caughtLift ? 0.3 : 0;
+  const crashDeduction = Math.min(
+    3.4,
+    Math.min(4, s.crashes) * 0.44 + Math.max(0, s.crashes - 4) * 0.22,
+  );
 
-  const rawJudge = 2.0 + pointsScore + trickScore + speedTimeScore + liftFinishBonus - crashDeduction;
+  const rawJudge = 2.2 + pointsScore + trickScore + speedTimeScore + liftFinishBonus - crashDeduction;
   const judgeRating = Number(clamp(rawJudge, 1.0, 10.0).toFixed(1));
 
   let highlight = "Clean Alpine Run!";
@@ -613,6 +623,7 @@ export function stepSnowPhysics(
 ): SnowSimState {
   s.discipline = gear.discipline;
   s.rideStyle = rideStyle;
+  setActiveTerrainShape(ctx.world.terrainShape);
   const styleP = RIDE_STYLE_PARAMS[rideStyle];
   const handling = computeGearHandling(gear);
 
@@ -1330,7 +1341,7 @@ export function stepSnowPhysics(
 
   // ── 4F. BIG-MOUNTAIN CLIFF DROPS, PARK LIP TRAJECTORY, FLIPS & LANDINGS ──
   const newTerrain = sampleMountain(s.x, s.z, config, ctx.world.kickers, ctx.world.cliffBands);
-  const kickScale = clamp(config.jumpKickScale ?? 1.0, 0.6, 1.8);
+  const kickScale = clamp(config.jumpKickScale ?? 1.0, 0.6, 1.8) * styleP.defaultKickMult;
   const wantPop = (triggeredReleaseJump || s.lipPopBufferSec > 0) && s.airHeightM <= 0.08 && s.airCooldown <= 0;
 
   if (s.airHeightM <= 0.05) {

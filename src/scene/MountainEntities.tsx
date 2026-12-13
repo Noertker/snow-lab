@@ -10,8 +10,13 @@ import {
   Quaternion,
   Vector3,
 } from "three/webgpu";
-import type { CliffBand, KickerRamp, MountainConfig, ParkRail } from "../sim/types";
-import { LIFT_X, sampleMountainHeight, sampleRailSurfaceY } from "../sim/mountainField";
+import type { CliffBand, KickerRamp, MountainConfig, ParkRail, RacingGate } from "../sim/types";
+import {
+  LIFT_X,
+  sampleMountainHeight,
+  sampleRailSurfaceY,
+  setActiveTerrainShape,
+} from "../sim/mountainField";
 import type { SnowSimContext } from "../sim/snowPhysics";
 
 interface MountainEntitiesProps {
@@ -718,8 +723,163 @@ function DetailedCliffBandMesh({
   );
 }
 
+/**
+ * Ground-planted Giant Slalom Racing Gate: every pole samples its own local snowpack elevation
+ * (buried 0.35m below surface so poles NEVER float on cross-slopes or rollers!) and the colored
+ * dye strip conforms vertex-by-vertex to the exact snow terrain between posts.
+ */
+function RacingGateMesh({
+  gate,
+  config,
+  simCtxRef,
+  groupRef,
+}: {
+  gate: RacingGate;
+  config: MountainConfig;
+  simCtxRef: React.MutableRefObject<SnowSimContext>;
+  groupRef: (el: Group | null) => void;
+}) {
+  const poleColor = gate.color === "red" ? "#ef4444" : "#2563eb";
+  const bannerColor = gate.color === "red" ? "#f43f5e" : "#38bdf8";
+  const halfW = gate.width * 0.5;
+
+  const {
+    centerY,
+    leftInnerDy,
+    leftOuterDy,
+    rightInnerDy,
+    rightOuterDy,
+    leftBannerY,
+    leftBannerTilt,
+    rightBannerY,
+    rightBannerTilt,
+    dyeGeo,
+  } = useMemo(() => {
+    const world = simCtxRef.current.world;
+    setActiveTerrainShape(world.terrainShape);
+    const kickers = world.kickers;
+    const cliffBands = world.cliffBands;
+
+    const cY = sampleMountainHeight(gate.x, gate.z, config, kickers, cliffBands);
+    const lInY = sampleMountainHeight(gate.x - halfW, gate.z, config, kickers, cliffBands);
+    const lOutY = sampleMountainHeight(gate.x - halfW - 0.72, gate.z, config, kickers, cliffBands);
+    const rInY = sampleMountainHeight(gate.x + halfW, gate.z, config, kickers, cliffBands);
+    const rOutY = sampleMountainHeight(gate.x + halfW + 0.72, gate.z, config, kickers, cliffBands);
+
+    // Terrain-conforming snow dye strip (offset relative to [gate.x, cY, gate.z] so group flex works cleanly)
+    const segX = 10;
+    const segZ = 2;
+    const vertCount = (segX + 1) * (segZ + 1);
+    const positions = new Float32Array(vertCount * 3);
+    const indices: number[] = [];
+    let ptr = 0;
+    for (let iz = 0; iz <= segZ; iz++) {
+      const dz = 0.22 - (iz / segZ) * 0.44;
+      for (let ix = 0; ix <= segX; ix++) {
+        const dx = -halfW + (ix / segX) * gate.width;
+        const y =
+          sampleMountainHeight(gate.x + dx, gate.z + dz, config, kickers, cliffBands) - cY + 0.045;
+        positions[ptr * 3] = dx;
+        positions[ptr * 3 + 1] = y;
+        positions[ptr * 3 + 2] = dz;
+        ptr++;
+      }
+    }
+    const row = segX + 1;
+    for (let iz = 0; iz < segZ; iz++) {
+      for (let ix = 0; ix < segX; ix++) {
+        const a = iz * row + ix;
+        const b = a + 1;
+        const c = (iz + 1) * row + ix;
+        const d = c + 1;
+        indices.push(a, b, c);
+        indices.push(b, d, c);
+      }
+    }
+    const geo = new BufferGeometry();
+    geo.setAttribute("position", new Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    return {
+      centerY: cY,
+      leftInnerDy: lInY - cY,
+      leftOuterDy: lOutY - cY,
+      rightInnerDy: rInY - cY,
+      rightOuterDy: rOutY - cY,
+      leftBannerY: (lInY + lOutY) * 0.5 - cY + 1.78,
+      leftBannerTilt: Math.atan2(lInY - lOutY, 0.72),
+      rightBannerY: (rInY + rOutY) * 0.5 - cY + 1.78,
+      rightBannerTilt: Math.atan2(rOutY - rInY, 0.72),
+      dyeGeo: geo,
+    };
+  }, [gate, halfW, config, simCtxRef]);
+
+  useEffect(() => {
+    return () => {
+      const g = dyeGeo;
+      window.setTimeout(() => g.dispose(), 150);
+    };
+  }, [dyeGeo]);
+
+  return (
+    <group ref={groupRef} position={[gate.x, centerY, gate.z]}>
+      {/* Left Dual-Pole GS Panel (each pole buried 0.35m into local snowpack!) */}
+      <mesh position={[-halfW, leftInnerDy + 1.08, 0]}>
+        <cylinderGeometry args={[0.055, 0.055, 2.86, 6]} />
+        <meshStandardMaterial color={poleColor} roughness={0.4} />
+      </mesh>
+      <mesh position={[-halfW - 0.72, leftOuterDy + 1.08, 0]}>
+        <cylinderGeometry args={[0.055, 0.055, 2.86, 6]} />
+        <meshStandardMaterial color={poleColor} roughness={0.4} />
+      </mesh>
+      <mesh position={[-halfW - 0.36, leftBannerY, 0]} rotation={[0, 0, leftBannerTilt]}>
+        <boxGeometry args={[0.74, 0.65, 0.04]} />
+        <meshStandardMaterial
+          color={bannerColor}
+          emissive={bannerColor}
+          emissiveIntensity={0.28}
+          roughness={0.5}
+        />
+      </mesh>
+
+      {/* Right Dual-Pole GS Panel (each pole buried 0.35m into local snowpack!) */}
+      <mesh position={[halfW, rightInnerDy + 1.08, 0]}>
+        <cylinderGeometry args={[0.055, 0.055, 2.86, 6]} />
+        <meshStandardMaterial color={poleColor} roughness={0.4} />
+      </mesh>
+      <mesh position={[halfW + 0.72, rightOuterDy + 1.08, 0]}>
+        <cylinderGeometry args={[0.055, 0.055, 2.86, 6]} />
+        <meshStandardMaterial color={poleColor} roughness={0.4} />
+      </mesh>
+      <mesh position={[halfW + 0.36, rightBannerY, 0]} rotation={[0, 0, rightBannerTilt]}>
+        <boxGeometry args={[0.74, 0.65, 0.04]} />
+        <meshStandardMaterial
+          color={bannerColor}
+          emissive={bannerColor}
+          emissiveIntensity={0.28}
+          roughness={0.5}
+        />
+      </mesh>
+
+      {/* Terrain-Conforming Colored Snow Dye Strip Between Gate Posts */}
+      <mesh key={dyeGeo.uuid} geometry={dyeGeo}>
+        <meshBasicMaterial
+          color={bannerColor}
+          transparent
+          opacity={0.58}
+          polygonOffset
+          polygonOffsetFactor={-1}
+          polygonOffsetUnits={-1}
+        />
+      </mesh>
+    </group>
+  );
+}
+
 export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
   const world = simCtxRef.current.world;
+  setActiveTerrainShape(world.terrainShape);
 
   const jumpTex = useMemo(() => createJumpDeckTexture(), []);
   const cliffLipTex = useMemo(() => createCliffLipTexture(), []);
@@ -918,69 +1078,18 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
 
   return (
     <group>
-      {/* ── 1. GIANT SLALOM RACING GATES (Red & Blue Alternating Pairs!) ── */}
-      {world.gates.map((g, idx) => {
-        const poleColor = g.color === "red" ? "#ef4444" : "#2563eb";
-        const bannerColor = g.color === "red" ? "#f43f5e" : "#38bdf8";
-        const halfW = g.width * 0.5;
-        return (
-          <group
-            key={g.id}
-            ref={(el) => {
-              gateRefs.current[idx] = el;
-            }}
-            position={[g.x, g.y, g.z]}
-          >
-            {/* Left Dual-Pole GS Panel */}
-            <group position={[-halfW, 0, 0]}>
-              <mesh position={[0, 1.25, 0]}>
-                <cylinderGeometry args={[0.055, 0.055, 2.5, 6]} />
-                <meshStandardMaterial color={poleColor} roughness={0.4} />
-              </mesh>
-              <mesh position={[-0.72, 1.25, 0]}>
-                <cylinderGeometry args={[0.055, 0.055, 2.5, 6]} />
-                <meshStandardMaterial color={poleColor} roughness={0.4} />
-              </mesh>
-              <mesh position={[-0.36, 1.75, 0]}>
-                <boxGeometry args={[0.72, 0.65, 0.04]} />
-                <meshStandardMaterial
-                  color={bannerColor}
-                  emissive={bannerColor}
-                  emissiveIntensity={0.28}
-                  roughness={0.5}
-                />
-              </mesh>
-            </group>
-
-            {/* Right Dual-Pole GS Panel */}
-            <group position={[halfW, 0, 0]}>
-              <mesh position={[0, 1.25, 0]}>
-                <cylinderGeometry args={[0.055, 0.055, 2.5, 6]} />
-                <meshStandardMaterial color={poleColor} roughness={0.4} />
-              </mesh>
-              <mesh position={[0.72, 1.25, 0]}>
-                <cylinderGeometry args={[0.055, 0.055, 2.5, 6]} />
-                <meshStandardMaterial color={poleColor} roughness={0.4} />
-              </mesh>
-              <mesh position={[0.36, 1.75, 0]}>
-                <boxGeometry args={[0.72, 0.65, 0.04]} />
-                <meshStandardMaterial
-                  color={bannerColor}
-                  emissive={bannerColor}
-                  emissiveIntensity={0.28}
-                  roughness={0.5}
-                />
-              </mesh>
-            </group>
-
-            {/* Subtle Colored Dye Line on Snow between Gate Posts */}
-            <mesh position={[0, 0.07, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-              <planeGeometry args={[g.width - 0.3, 0.35]} />
-              <meshBasicMaterial color={bannerColor} transparent opacity={0.55} />
-            </mesh>
-          </group>
-        );
-      })}
+      {/* ── 1. GIANT SLALOM RACING GATES (Red & Blue Alternating Pairs, Individually Ground-Planted!) ── */}
+      {world.gates.map((g, idx) => (
+        <RacingGateMesh
+          key={g.id}
+          gate={g}
+          config={config}
+          simCtxRef={simCtxRef}
+          groupRef={(el) => {
+            gateRefs.current[idx] = el;
+          }}
+        />
+      ))}
 
       {/* ── 2. TERRAIN PARK RAILS & FUN-BOXES ── */}
       {world.rails.map((rail) => (
