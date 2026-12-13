@@ -59,19 +59,32 @@ function ParkRailMesh({
     return out;
   }, [rail, config, simCtxRef]);
 
-  const entryY = useMemo(
-    () => sampleMountainHeight(rail.x, rail.zStart + 1.4, config, simCtxRef.current.world.kickers),
-    [rail, config, simCtxRef],
-  );
+  const entryLip = useMemo(() => {
+    const kickers = simCtxRef.current.world.kickers;
+    const zTop = rail.zStart + 3.4;
+    const zBot = rail.zStart + 0.35;
+    const yTop = sampleMountainHeight(rail.x, zTop, config, kickers);
+    const yBot = sampleMountainHeight(rail.x, zBot, config, kickers) + 0.28;
+    const pitch = Math.atan2(yBot - yTop, -(zBot - zTop));
+    return {
+      midY: (yTop + yBot) * 0.5 - 0.06,
+      midZ: (zTop + zBot) * 0.5,
+      len: Math.hypot(zBot - zTop, yBot - yTop),
+      pitch,
+    };
+  }, [rail, config, simCtxRef]);
 
   const isBox = rail.style === "box";
 
   return (
     <group>
-      {/* Entry snow takeoff lip marker */}
-      <mesh position={[rail.x, entryY + 0.32, rail.zStart + 1.2]}>
-        <boxGeometry args={[isBox ? 1.4 : 0.9, 0.55, 2.2]} />
-        <meshStandardMaterial color="#e0f2fe" roughness={0.78} />
+      {/* Sleek Sloped Snow Takeoff Lip leading cleanly up to the rail entry */}
+      <mesh
+        position={[rail.x, entryLip.midY, entryLip.midZ]}
+        rotation={[entryLip.pitch, 0, 0]}
+      >
+        <boxGeometry args={[isBox ? 1.55 : 1.15, 0.34, entryLip.len]} />
+        <meshStandardMaterial color="#e8f4ff" roughness={0.78} />
       </mesh>
 
       {/* Segmented Terrain-Following Rail / Fun-Box */}

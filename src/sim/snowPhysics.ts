@@ -770,19 +770,20 @@ export function stepSnowPhysics(
       s.railGrindSec = 0;
       s.railGrindPts = 0;
     } else {
-      // Dynamic rail slide: NO glued auto-lock — steering ←/→ turns your skis/board & shifts weight so you can turn right off!
+      // Dynamic rail slide: balanced while centered, steer ←/→ to turn & slide off either edge, or release SPACE to pop off!
       s.railGrindSec += dt;
       s.speedMs = clamp(s.speedMs + 1.4 * dt, 9.5, 22);
       s.speedKmh = s.speedMs * 3.6;
       if (s.speedKmh > s.maxSpeedKmh) s.maxSpeedKmh = s.speedKmh;
 
-      // Lateral control on the rail: steering shifts your balance & lets you intentionally carve/turn off either side!
-      const lateralDriftSpeed = steerInput * 3.6 + s.headingRad * 2.2;
+      // Smooth centering blend for the first 0.14s after landing on steel; steering ←/→ actively shifts weight off the rail!
+      const settleBlend = s.railGrindSec < 0.14 ? (rail.x - s.x) * 8.5 : 0;
+      const lateralDriftSpeed = steerInput !== 0 ? steerInput * 3.2 : settleBlend;
       s.x += lateralDriftSpeed * dt;
       s.z -= s.speedMs * dt;
-      s.headingRad += (steerInput * 0.35 - s.headingRad) * expDamp(4.5, dt);
+      s.headingRad += (steerInput * 0.35 - s.headingRad) * expDamp(6.0, dt);
       s.edgeLean += (steerInput - s.edgeLean) * expDamp(8, dt);
-      s.rollRad = steerInput * 0.22 + Math.sin(simTime * 7) * 0.06;
+      s.rollRad = steerInput * 0.22 + Math.sin(simTime * 7) * 0.05;
       s.speedCheckBlend = 0;
 
       // Rotating ←/→ twists your stance on the rail (switch-ups / pretzels) while keeping slide momentum
@@ -1334,19 +1335,23 @@ export function stepSnowPhysics(
       }
       setBanner(s, launchBanner, launchTone, 1.25);
     } else if (triggeredReleaseJump && (!activeRamp || activeRamp.t < 0.35)) {
-      // Instant Release-to-Jump Ollie anywhere on snow!
+      // Crisp, smooth Release-to-Jump Ollie anywhere on snow (clears 0.68m park rails effortlessly!)
       const effSlopeDeg =
         ctx.world.cliffBands.length > 0 ? Math.max(31, config.slopeDeg + 5.5) : config.slopeDeg;
       const baseDownhillVy =
         -Math.tan((Math.min(36, effSlopeDeg) * Math.PI) / 180) * Math.max(0, -s.vz);
-      const popStrength = 2.8 + releaseJumpCharge * 1.8;
+      // Slight extra clean pop when jumping off a rail's snow entry lip!
+      const onRailLip = ctx.world.rails.some(
+        (r) => s.z <= r.zStart + 5.2 && s.z >= r.zStart - 0.8 && Math.abs(s.x - r.x) < 2.2,
+      );
+      const popStrength = (onRailLip ? 5.1 : 4.2) + releaseJumpCharge * 2.2;
       s.airLaunchY = newTerrain.height;
       s.inCliffDrop = false;
       s.activeLaunchKickerId = -1;
       s.lastLaunchQuality = "clean";
-      s.airVy = Math.max(baseDownhillVy + popStrength * handling.pumpPopMult, -0.3);
-      s.airHeightM = 0.12;
-      s.airPeakHeightM = 0.12;
+      s.airVy = Math.max(baseDownhillVy + popStrength * handling.pumpPopMult, onRailLip ? 1.8 : 0.4);
+      s.airHeightM = 0.16;
+      s.airPeakHeightM = 0.16;
       s.airSpinRad = 0;
       s.airSpinTotalRad = 0;
       s.airPitchTweak = 0;
@@ -1548,8 +1553,8 @@ export function stepSnowPhysics(
     );
   }
 
-  // ── 5. STEP GATES, RAILS, PICKUPS, TREES, JERRYS & BEARS ────────────────
-  stepWorldEntities(s, dt, simTime, config, difficulty, handling, ctx);
+      // ── 5. STEP GATES, RAILS, PICKUPS, TREES, JERRYS & BEARS ────────────────
+  stepWorldEntities(s, dt, simTime, config, difficulty, handling, ctx, steerInput);
 
   // ── 6. BASE LIFT ENTRANCE / FINISH CHECK ────────────────────────────────
   if (s.z <= BASE_LIFT_Z + 12 && Math.abs(s.x - LIFT_X) <= LIFT_CORRAL_HALF_WIDTH) {
@@ -1608,30 +1613,39 @@ function stepWorldEntities(
   difficulty: Difficulty,
   handling: GearHandlingProfile,
   ctx: SnowSimContext,
+  steerInput = 0,
 ) {
   const { world, projectiles } = ctx;
   const ridingActive = s.phase === "riding";
 
-  // ── A. Park Rail Engagement (NO AUTO-LOCK — must jump & spin onto the rail!) ──
+  // ── A. Park Rail Engagement (NO AUTO-LOCK — jump smoothly onto rail & spin ←/→ to slide!) ──
   if (ridingActive && !s.onRail && s.railCooldown <= 0) {
     const riderWorldY = s.y + s.airHeightM;
     for (const r of world.rails) {
-      if (s.z <= r.zStart + 0.6 && s.z >= r.zEnd + 1.8) {
-        const hitHalfW = r.style === "box" ? 0.78 : 0.54;
+      if (s.z <= r.zStart + 0.8 && s.z >= r.zEnd + 1.5) {
+        const hitHalfW = r.style === "box" ? 0.94 : 0.72;
         const dx = s.x - r.x;
         if (Math.abs(dx) < hitHalfW) {
           const railY = sampleRailSurfaceY(r, s.z, config, world.kickers);
           const heightOverRail = riderWorldY - railY;
-          // Must actually jump onto the rail (not get sucked up from the snow!)
+          // Must actually be airborne off a jump (never auto-sucked up from flat snow!)
           const inRailHeightBand =
-            s.airHeightM >= 0.2 && heightOverRail >= -0.32 && heightOverRail <= 0.85;
+            s.airHeightM >= 0.18 && heightOverRail >= -0.35 && heightOverRail <= 0.72;
           if (!inRailHeightBand) continue;
+
+          // Wait until rider is near apex or descending onto the rail so they have time to spin while rising!
+          const risingFast = s.airVy > 2.4 && heightOverRail > 0.12;
+          if (risingFast) continue;
 
           // Require spinning/angling skis/board onto the rail (←/→ in air) instead of auto-locking straight!
           const spinModPi = Math.abs(s.airSpinRad) % Math.PI;
           const sidewaysSpin = Math.min(spinModPi, Math.PI - spinModPi);
-          const totalEntryAngle = Math.max(sidewaysSpin, Math.abs(s.headingRad) * 0.75);
-          const minSpinToLock = 0.34; // ~20°+ spin/turn onto rail!
+          const totalEntryAngle = Math.max(
+            sidewaysSpin,
+            Math.abs(s.headingRad) * 0.7,
+            steerInput !== 0 ? 0.3 : 0,
+          );
+          const minSpinToLock = 0.22; // crisp ~13°+ spin or active ←/→ turn onto rail!
 
           if (totalEntryAngle >= minSpinToLock) {
             s.onRail = true;
@@ -1639,11 +1653,14 @@ function stepWorldEntities(
             s.railGrindSec = 0;
             s.railGrindPts = 0;
             const slideSign =
-              Math.abs(s.airSpinRad) > 0.15
+              Math.abs(s.airSpinRad) > 0.12
                 ? Math.sign(s.airSpinRad)
-                : Math.sign(s.headingRad) || 1;
-            // Set initial boardslide angle to match the direction you spun on!
-            s.railTweakYaw = -slideSign * clamp(0.85 + sidewaysSpin * 0.55, 0.9, 1.48);
+                : steerInput !== 0
+                  ? steerInput
+                  : Math.sign(s.headingRad) || 1;
+            // Smooth boardslide angle matching your spin direction, zero residual heading drift!
+            s.railTweakYaw = -slideSign * clamp(0.95 + sidewaysSpin * 0.5, 1.0, 1.48);
+            s.headingRad = 0;
             s.airVy = 0;
             s.airSpinRad = 0;
             s.wasAirborne = false;
@@ -1651,13 +1668,12 @@ function stepWorldEntities(
             spawnBurst(ctx, r.x, railY + 0.08, s.z, "#fde047", 0.85);
             setBanner(s, "🛹 BOARDSLIDE! ←/→ TURN OFF · RELEASE [SPACE] TO POP!", "boost", 1.35);
             break;
-          } else {
-            // Glanced off straight without spinning onto the rail — deflect cleanly with a tip!
+          } else if (heightOverRail <= 0.12 && s.airVy <= 0.2) {
+            // Descending dead-straight with zero spin: gently slide past the rail edge with a tip (no janky kick!)
             const deflectSide = dx >= 0 ? 1 : -1;
-            s.railCooldown = 0.45;
-            s.x = r.x + deflectSide * (hitHalfW + 0.22);
-            s.headingRad = clamp(deflectSide * 0.25, -0.45, 0.45);
-            spawnBurst(ctx, r.x, railY + 0.06, s.z, "#bae6fd", 0.55);
+            s.railCooldown = 0.32;
+            s.headingRad = clamp(deflectSide * 0.18, -0.35, 0.35);
+            spawnBurst(ctx, r.x, railY + 0.05, s.z, "#bae6fd", 0.45);
             if (s.bannerTimer <= 0.2) {
               setBanner(s, "🛹 JUMP & SPIN [←/→] ONTO THE RAIL TO SLIDE IT!", "neutral", 1.25);
             }
