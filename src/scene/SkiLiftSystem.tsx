@@ -237,6 +237,29 @@ export function SkiLiftSystem({ config, world, simPaused = false }: SkiLiftSyste
         </group>
       ))}
 
+      {/* Alpine Ridgeline Snow Fence running cleanly along the crest beside the lift line! */}
+      {towers.slice(0, -1).map((tw, idx) => {
+        const nextTw = towers[idx + 1];
+        const midZ = (tw.z + nextTw.z) * 0.5;
+        const fx = LIFT_X + 4.8;
+        const fy0 = sampleMountainHeight(fx, tw.z, config, world.kickers);
+        const fy1 = sampleMountainHeight(fx, nextTw.z, config, world.kickers);
+        const fy = (fy0 + fy1) * 0.5;
+        const dz = nextTw.z - tw.z; // positive (uphill)
+        const dy = fy1 - fy0; // positive (uphill)
+        const len = Math.hypot(dz, dy);
+        // Rotating (0,0,+1) around X by -atan2(dy, dz) aligns +Z directly uphill along the ridge!
+        const pitch = -Math.atan2(dy, dz);
+        return (
+          <group key={`fence-${idx}`} position={[fx, fy + 0.75, midZ]} rotation={[pitch, 0, 0]}>
+            <mesh>
+              <boxGeometry args={[0.14, 1.1, len * 0.92]} />
+              <meshStandardMaterial color="#475569" roughness={0.85} transparent opacity={0.76} />
+            </mesh>
+          </group>
+        );
+      })}
+
       {/* Dual Overhead Haul Cables */}
       {cableSegments.map((seg, idx) => (
         <group key={idx}>

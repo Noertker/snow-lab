@@ -100,6 +100,23 @@ export function MountainTerrain({
           }
         }
 
+        // Exposed dark alpine rock crag patches along the steep +X chairlift ridge face (classic big-mountain couloir look!)
+        const ridgeFaceMask =
+          x > 13 && x < 42 && z < -28 && z > -1060
+            ? Math.min(1, (x - 13) / 10) * Math.min(1, (42 - x) / 10)
+            : 0;
+        if (ridgeFaceMask > 0.05) {
+          const rockPatch =
+            Math.sin(x * 0.42 + z * 0.13) * Math.cos(z * 0.21 - x * 0.19) +
+            Math.sin(x * 0.85 - z * 0.37) * 0.45;
+          const threshold = config.preset === "chutes" ? 0.24 : 0.46;
+          if (rockPatch > threshold) {
+            const blend = Math.min(1, (rockPatch - threshold) * 2.6) * ridgeFaceMask;
+            // Warm dark alpine granite & ochre-brown crags peeking through snow!
+            tmp.lerp(new Color("#4c433c"), blend * 0.85);
+          }
+        }
+
         // Gentle exposed alpine granite accents on outer flanks (no grid banding)
         const wallRock = Math.max(0, Math.min(1, (Math.abs(x) - (TRAIL_HALF_WIDTH + 24)) / 34));
         if (wallRock > 0.05) {

@@ -44,14 +44,14 @@ const DEFAULT_GEAR: GearConfig = {
   skiShape: { ...SKI_SHAPE_PRESETS.all_mountain.config },
 };
 
-const CAMERA_CYCLE: CameraMode[] = ["chase", "wide", "pov"];
-const COMP_ROTATION: MountainPresetId[] = ["bluebird", "moguls", "powder"];
+const CAMERA_CYCLE: CameraMode[] = ["big_line", "chase", "wide", "pov"];
+const COMP_ROTATION: MountainPresetId[] = ["chutes", "moguls", "powder"];
 
 export function App() {
-  const [mountain, setMountain] = useState<MountainConfig>(DEFAULT_MOUNTAIN);
+  const [mountain, setMountain] = useState<MountainConfig>({ ...MOUNTAIN_PRESETS.chutes.config });
   const [gear, setGear] = useState<GearConfig>(DEFAULT_GEAR);
   const [rideStyle, setRideStyle] = useState<RideStyle>("all_mountain");
-  const [cameraMode, setCameraMode] = useState<CameraMode>("chase");
+  const [cameraMode, setCameraMode] = useState<CameraMode>("big_line");
   const [difficulty, setDifficulty] = useState<Difficulty>("mid");
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>("high");
   const [panelsOpen, setPanelsOpen] = useState(false);
@@ -74,11 +74,11 @@ export function App() {
   const simTimeRef = useRef(0);
   const processedRunIdRef = useRef(0);
 
-  const initialWorldRef = useRef(generateMountainWorld(DEFAULT_MOUNTAIN, seedRef.current));
+  const initialWorldRef = useRef(generateMountainWorld(MOUNTAIN_PRESETS.chutes.config, seedRef.current));
   const simCtxRef = useRef<SnowSimContext>(createSnowSimContext(initialWorldRef.current));
   const simStateRef = useRef<SnowSimState>(
     createInitialSnowState(
-      DEFAULT_MOUNTAIN,
+      MOUNTAIN_PRESETS.chutes.config,
       DEFAULT_GEAR.discipline,
       initialWorldRef.current,
       0,

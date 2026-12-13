@@ -4,7 +4,7 @@ export type RideStyle = "all_mountain" | "chutes" | "arcade";
 
 export type MountainPresetId = "bluebird" | "moguls" | "chutes" | "powder" | "alpenglow" | "blizzard";
 
-export type CameraMode = "chase" | "wide" | "pov";
+export type CameraMode = "big_line" | "chase" | "wide" | "pov";
 
 export type Difficulty = "easy" | "mid" | "pro";
 

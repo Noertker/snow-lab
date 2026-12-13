@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
+  Euler,
   ExtrudeGeometry,
   Group,
   InstancedMesh,
@@ -31,6 +32,7 @@ interface SprayParticle {
 }
 
 const SPRAY_COUNT = 92;
+const TRACK_COUNT = 260;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -144,6 +146,10 @@ export function RiderAndGear({
   const gearGroupRef = useRef<Group>(null);
   const shieldRef = useRef<Mesh>(null);
   const sprayRef = useRef<InstancedMesh>(null);
+  const trackRef = useRef<InstancedMesh>(null);
+  const trackCursorRef = useRef(0);
+  const lastTrackPosRef = useRef<{ x: number; z: number }>({ x: 999, z: 999 });
+  const trackEuler = useMemo(() => new Euler(0, 0, 0, "YXZ"), []);
 
   const boardGeo = useMemo(
     () => buildSnowboardGeometry(gear.boardShape),
@@ -365,6 +371,41 @@ export function RiderAndGear({
       }
       sprayMesh.instanceMatrix.needsUpdate = true;
     }
+
+    // ── Persistent Carved Snow Tracks Ribboning Down the Big Mountain Face! ──
+    const trackMesh = trackRef.current;
+    if (trackMesh) {
+      // Clear tracks cleanly when resetting to the Summit Chairlift
+      if (s.phase === "lift_unload" && s.liftProgress < 0.08 && trackCursorRef.current > 0) {
+        dummyScale.setScalar(0);
+        dummyPos.set(0, -500, 0);
+        dummyQuat.identity();
+        dummyMat.compose(dummyPos, dummyQuat, dummyScale);
+        for (let i = 0; i < TRACK_COUNT; i++) {
+          trackMesh.setMatrixAt(i, dummyMat);
+        }
+        trackMesh.instanceMatrix.needsUpdate = true;
+        trackCursorRef.current = 0;
+        lastTrackPosRef.current = { x: s.x, z: s.z };
+      } else if (s.phase === "riding" && s.airHeightM <= 0.08 && !s.onRail) {
+        const dx = s.x - lastTrackPosRef.current.x;
+        const dz = s.z - lastTrackPosRef.current.z;
+        if (dx * dx + dz * dz >= 0.72) {
+          lastTrackPosRef.current = { x: s.x, z: s.z };
+          const idx = trackCursorRef.current % TRACK_COUNT;
+          trackCursorRef.current += 1;
+
+          dummyPos.set(s.x, s.y + 0.045, s.z);
+          trackEuler.set(s.pitchRad, -s.headingRad, 0);
+          dummyQuat.setFromEuler(trackEuler);
+          const width = isSki ? 0.56 : 0.42 + s.speedCheckBlend * 0.35;
+          dummyScale.set(width, 0.02, 1.25);
+          dummyMat.compose(dummyPos, dummyQuat, dummyScale);
+          trackMesh.setMatrixAt(idx, dummyMat);
+          trackMesh.instanceMatrix.needsUpdate = true;
+        }
+      }
+    }
   });
 
   const isSki = gear.discipline === "ski";
@@ -568,6 +609,12 @@ export function RiderAndGear({
       <instancedMesh ref={sprayRef} args={[undefined, undefined, SPRAY_COUNT]} frustumCulled={false}>
         <dodecahedronGeometry args={[1, 0]} />
         <meshStandardMaterial color="#f8fafc" roughness={0.85} transparent opacity={0.82} />
+      </instancedMesh>
+
+      {/* ── PERSISTENT CARVED SKI & SNOWBOARD TRACKS IN THE SNOW ── */}
+      <instancedMesh ref={trackRef} args={[undefined, undefined, TRACK_COUNT]} frustumCulled={false}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#9fc0de" roughness={0.95} transparent opacity={0.58} />
       </instancedMesh>
     </>
   );

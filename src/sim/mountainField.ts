@@ -206,8 +206,16 @@ export function sampleMountainHeight(
   const relX = x - centerX;
   const absRelX = Math.abs(relX);
   const softBowl = Math.pow(Math.max(0, absRelX - 18) / 36, 2.0) * 5.8 * runMask;
-  const mountainWalls =
-    Math.pow(Math.max(0, Math.abs(x) - (TRAIL_HALF_WIDTH + 8)) / 30, 1.55) * 9.5;
+
+  // Dramatic alpine chairlift ridgeline rising along the +X (right) side so lift towers,
+  // snow fencing & exposed rock faces tower silhouetted above the bowl — just like a real big-mountain face!
+  const liftRidgeSlope =
+    smoothstep(10, 44, x) * 18.5 * smoothstep(-1115, -1045, clampedZ) * smoothstep(26, -10, clampedZ);
+  const farLeftWall =
+    Math.pow(Math.max(0, -x - (TRAIL_HALF_WIDTH + 8)) / 30, 1.55) * 9.5;
+  const farRightWall =
+    Math.pow(Math.max(0, x - (TRAIL_HALF_WIDTH + 6)) / 28, 1.45) * 14.0;
+  const mountainWalls = liftRidgeSlope + farLeftWall + farRightWall;
 
   const undulation =
     (Math.sin(x * 0.075 + clampedZ * 0.031) * 0.85 +

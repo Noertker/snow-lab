@@ -295,6 +295,7 @@ export function HudOverlay({
           <div className="seg-group" role="group" aria-label="Camera">
             {(
               [
+                { id: "big_line", label: "Big Line" },
                 { id: "chase", label: "Scene" },
                 { id: "wide", label: "Wide" },
                 { id: "pov", label: "POV" },

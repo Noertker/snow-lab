@@ -240,15 +240,31 @@ function SimulationRig({
         riderY + eyeH - 5.5 + pitch * 10,
         s.z - Math.cos(lookYaw) * 24,
       );
+    } else if (cameraMode === "big_line") {
+      // ── BIG LINE HEROIC 3/4 ALPINE FACE CAMERA (Inspired by Big-Mountain Ski Photography!) ──
+      // Fixed rock-steady 3/4 diagonal angle showing the steep face, chairlift ridgeline silhouette,
+      // exposed rock ribs, carved tracks & huge open line-finding view — ZERO heading swing or motion sickness!
+      const baseAzimuth = -0.62 + yaw;
+      const dist = 27.5;
+      const camX = s.x + Math.sin(baseAzimuth) * dist;
+      const camZ = s.z + Math.cos(baseAzimuth) * dist;
+      const camGroundY = sampleMountainHeight(camX, camZ, smoothMountain, emptyKickers);
+      const camY = Math.max(camGroundY + 4.2, smoothSlopeY + 9.4 + pitch * 9);
+
+      desiredPos.set(camX, camY, camZ);
+      // Aim cleanly below/ahead of the skier so the rider stays centered in the open upper-middle face above the HUD!
+      desiredLook.set(
+        s.x + 8.5,
+        smoothSlopeY - 10.2,
+        s.z - 26.0,
+      );
     } else {
-      // Rock-Steady Scenic Alpine Camera (fixed fall-line orientation — ZERO heading swing,
-      // ZERO lean/roll, ZERO mogul bobbing, ZERO FOV warping so there is zero motion sickness!)
+      // Rock-Steady Straight-Downhill Scenic / Wide Alpine Camera (ZERO heading swing or FOV warping!)
       const isWide = cameraMode === "wide";
       const backDist = isWide ? 19.5 : 13.8;
       const camHeight = isWide ? 10.8 : 7.4;
       const lookAheadZ = isWide ? 24.0 : 18.0;
 
-      // Only user mouse-drag `yaw` rotates camera; carving left/right NEVER whips the horizon!
       const camX = s.x - Math.sin(yaw) * backDist;
       const camZ = s.z + Math.cos(yaw) * backDist;
       const camGroundY = sampleMountainHeight(camX, camZ, smoothMountain, emptyKickers);
@@ -287,7 +303,14 @@ function SimulationRig({
 
     // Locked constant FOV (zero speed-warping or boost-zoom pulsing!)
     if ("fov" in camera && typeof camera.fov === "number") {
-      const targetFov = cameraMode === "pov" ? 78 : cameraMode === "wide" ? 60 : 56;
+      const targetFov =
+        cameraMode === "pov"
+          ? 78
+          : cameraMode === "wide"
+            ? 60
+            : cameraMode === "big_line"
+              ? 52
+              : 56;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov += (targetFov - camera.fov) * expDamp(6.0, dt);
         camera.updateProjectionMatrix();
