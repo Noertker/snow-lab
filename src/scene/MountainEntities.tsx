@@ -895,6 +895,7 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
   const jerryRefs = useRef<(Group | null)[]>([]);
   const jerryLeftArmRefs = useRef<(Group | null)[]>([]);
   const jerryRightArmRefs = useRef<(Group | null)[]>([]);
+  const jerryIceRefs = useRef<(Group | null)[]>([]);
   const bearRefs = useRef<(Group | null)[]>([]);
   const bearBodyRefs = useRef<(Group | null)[]>([]);
   const bearAlertRefs = useRef<(Group | null)[]>([]);
@@ -959,6 +960,11 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
         const flail = Math.sin(t * flailRate + j.phase) * flailAmp;
         la.rotation.z = -1.15 + flail;
         ra.rotation.z = 1.15 - flail;
+      }
+
+      const iceShell = jerryIceRefs.current[i];
+      if (iceShell) {
+        iceShell.visible = j.bonked && j.bonkTimer > 0.02;
       }
     }
 
@@ -1238,6 +1244,28 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
             <mesh position={[0, -0.25, 0]}>
               <capsuleGeometry args={[0.075, 0.36, 4, 6]} />
               <meshStandardMaterial color={j.suitColor} roughness={0.65} />
+            </mesh>
+          </group>
+
+          {/* Translucent Sparkling Ice Cube Shell when Frozen by a Snowball! */}
+          <group
+            ref={(el) => {
+              jerryIceRefs.current[idx] = el;
+            }}
+            position={[0, 0.95, 0]}
+            visible={false}
+          >
+            <mesh>
+              <boxGeometry args={[0.96, 1.92, 0.92]} />
+              <meshStandardMaterial
+                color="#7dd3fc"
+                emissive="#38bdf8"
+                emissiveIntensity={0.45}
+                roughness={0.12}
+                metalness={0.1}
+                transparent
+                opacity={0.42}
+              />
             </mesh>
           </group>
         </group>

@@ -4,9 +4,12 @@ import type {
   Discipline,
   GearConfig,
   GrabType,
+  HighlightCategory,
   HighlightClip,
   MountainConfig,
   ReplayFrame,
+  ReplayJerryFreezeEvent,
+  ReplaySnowballRecord,
   RideStyle,
   RunScoreBreakdown,
   SnowBurstEvent,
@@ -39,6 +42,10 @@ export interface SnowSimContext {
   nextProjectileId: number;
   replayFrames: ReplayFrame[];
   highlightClips: HighlightClip[];
+  replaySnowballs: ReplaySnowballRecord[];
+  replayJerryFreezes: ReplayJerryFreezeEvent[];
+  snowballThrowTimes: number[];
+  jerryFreezeTimes: number[];
   lastReplayRecordT: number;
   nextHighlightId: number;
 }
@@ -182,6 +189,10 @@ export function createSnowSimContext(world: MountainWorld): SnowSimContext {
     nextProjectileId: 1,
     replayFrames: [],
     highlightClips: [],
+    replaySnowballs: [],
+    replayJerryFreezes: [],
+    snowballThrowTimes: [],
+    jerryFreezeTimes: [],
     lastReplayRecordT: -1,
     nextHighlightId: 1,
   };
@@ -218,11 +229,13 @@ function recordReplayFrame(s: SnowSimState, ctx: SnowSimContext) {
     mogulAbsorbPose: s.mogulAbsorbPose,
     sprayIntensity: s.sprayIntensity,
     immunityTimer: s.immunityTimer,
+    throwAnimTimer: s.throwAnimTimer,
   });
 }
 
 function recordHighlightCandidate(
   ctx: SnowSimContext,
+  category: HighlightCategory,
   title: string,
   subtitle: string,
   points: number,
@@ -233,6 +246,7 @@ function recordHighlightCandidate(
 ) {
   ctx.highlightClips.push({
     id: ctx.nextHighlightId++,
+    category,
     title,
     subtitle,
     points,
@@ -244,36 +258,177 @@ function recordHighlightCandidate(
 }
 
 /**
- * Selects the top 4 non-overlapping tricks/moments of the run for the Big Line Highlight Reel,
- * sorted chronologically down the mountain (with a top-speed carve fallback if no tricks were landed).
+ * Builds a single Full-Run Replay clip spanning the entire recorded run from summit to base.
  */
-export function buildHighlightReel(ctx: SnowSimContext): HighlightClip[] {
+export function buildFullReplayClip(ctx: SnowSimContext): HighlightClip | null {
+  const frames = ctx.replayFrames;
+  if (frames.length < 15) return null;
+  const startTime = frames[0].t;
+  const endTime = frames[frames.length - 1].t;
+  return {
+    id: 0,
+    category: "speed",
+    title: "🎥 FULL RUN REPLAY",
+    subtitle: `${Math.max(1, Math.round(endTime - startTime))}s SUMMIT TO BASE`,
+    points: 0,
+    scoreWeight: 0,
+    startTime,
+    peakTime: (startTime + endTime) * 0.5,
+    endTime,
+  };
+}
+
+/**
+ * Selects up to 5 non-overlapping highlights with guaranteed variety across Jumps, Rails,
+ * Cliff Drops, Snowball Barrages, and Jerry Freezes (especially rewarding snowball sprees
+ * & Jerry freezes in Arcade mode!), sorted chronologically down the mountain.
+ */
+export function buildHighlightReel(
+  ctx: SnowSimContext,
+  rideStyle: RideStyle = "big_mtn",
+): HighlightClip[] {
   const frames = ctx.replayFrames;
   if (frames.length < 15) return [];
 
   const minT = frames[0].t;
   const maxT = frames[frames.length - 1].t;
-  const ranked = [...ctx.highlightClips].sort((a, b) => b.scoreWeight - a.scoreWeight);
-  const picked: HighlightClip[] = [];
+  const allCandidates: HighlightClip[] = [...ctx.highlightClips];
+  let synthId = ctx.nextHighlightId + 1000;
 
-  for (const cand of ranked) {
-    if (picked.length >= 4) break;
-    const tooClose = picked.some(
-      (p) =>
-        Math.abs(cand.peakTime - p.peakTime) < 2.6 ||
-        (cand.startTime < p.endTime - 0.6 && cand.endTime > p.startTime + 0.6),
-    );
-    if (tooClose) continue;
+  // ── 1) Detect High-Volume Snowball Barrages (e.g. 3+ throws in 7s, or 2+ in Arcade!) ──
+  const throws = ctx.snowballThrowTimes;
+  const freezes = ctx.jerryFreezeTimes;
+  const minBarrageThrows = rideStyle === "arcade" ? 2 : 3;
+  if (throws.length >= minBarrageThrows) {
+    let bestStartIdx = 0;
+    let bestEndIdx = 0;
+    let bestScore = -1;
+    for (let i = 0; i < throws.length; i++) {
+      let j = i;
+      while (j + 1 < throws.length && throws[j + 1] - throws[i] <= 7.0) {
+        j++;
+      }
+      const count = j - i + 1;
+      if (count < minBarrageThrows) continue;
+      const winStart = throws[i] - 0.5;
+      const winEnd = throws[j] + 1.4;
+      const freezesInWin = freezes.filter((ft) => ft >= winStart && ft <= winEnd).length;
+      const score = count * 280 + freezesInWin * 520;
+      if (score > bestScore) {
+        bestScore = score;
+        bestStartIdx = i;
+        bestEndIdx = j;
+      }
+    }
+    if (bestScore > 0) {
+      const tFirst = throws[bestStartIdx];
+      const tLast = throws[bestEndIdx];
+      const count = bestEndIdx - bestStartIdx + 1;
+      const freezesInWin = freezes.filter((ft) => ft >= tFirst - 0.5 && ft <= tLast + 1.5).length;
+      const arcadeBonus = rideStyle === "arcade" ? 520 : 240;
+      const isFreezeSpree = freezesInWin >= 2;
+      allCandidates.push({
+        id: synthId++,
+        category: isFreezeSpree ? "jerry_freeze" : "snowball",
+        title: isFreezeSpree
+          ? `🥶 ${freezesInWin}× JERRY DEEP FREEZE!`
+          : `❄️ ${count}-BALL SNOWBALL BARRAGE!`,
+        subtitle:
+          freezesInWin > 0
+            ? `${count} SNOWBALLS THROWN · ${freezesInWin} ${freezesInWin === 1 ? "JERRY" : "JERRYS"} FROZEN SOLID`
+            : `${count} RAPID-FIRE SNOWBALLS LAUNCHED`,
+        points: freezesInWin * 600 + count * 100,
+        scoreWeight: 980 + count * 260 + freezesInWin * 520 + arcadeBonus,
+        startTime: Math.max(minT, tFirst - 1.15),
+        peakTime: (tFirst + tLast) * 0.5 + 0.25,
+        endTime: Math.min(maxT, tLast + 1.65),
+      });
+    }
+  }
 
+  // ── 2) Detect Multi-Jerry Freeze Sprees (2+ Jerrys frozen within 8.5s) ──
+  if (freezes.length >= 2) {
+    let bestI = 0;
+    let bestJ = 0;
+    let bestCount = 0;
+    for (let i = 0; i < freezes.length; i++) {
+      let j = i;
+      while (j + 1 < freezes.length && freezes[j + 1] - freezes[i] <= 8.5) {
+        j++;
+      }
+      const c = j - i + 1;
+      if (c > bestCount) {
+        bestCount = c;
+        bestI = i;
+        bestJ = j;
+      }
+    }
+    if (bestCount >= 2) {
+      const tFirst = freezes[bestI];
+      const tLast = freezes[bestJ];
+      allCandidates.push({
+        id: synthId++,
+        category: "jerry_freeze",
+        title: `🥶 JERRY FREEZE SPREE (${bestCount}×)`,
+        subtitle: `${bestCount} JERRYS FROZEN IN ICE · FROST SHIELD`,
+        points: bestCount * 600,
+        scoreWeight: 1250 + bestCount * 460 + (rideStyle === "arcade" ? 420 : 180),
+        startTime: Math.max(minT, tFirst - 1.35),
+        peakTime: (tFirst + tLast) * 0.5,
+        endTime: Math.min(maxT, tLast + 1.65),
+      });
+    }
+  }
+
+  const clampClip = (cand: HighlightClip): HighlightClip => {
     const startTime = clamp(cand.startTime, minT, Math.max(minT, maxT - 1.2));
     const endTime = clamp(cand.endTime, Math.min(maxT, startTime + 1.4), maxT);
-    const peakTime = clamp(cand.peakTime, startTime + 0.35, Math.max(startTime + 0.35, endTime - 0.35));
-    picked.push({
-      ...cand,
-      startTime,
-      peakTime,
-      endTime,
-    });
+    const peakTime = clamp(
+      cand.peakTime,
+      startTime + 0.35,
+      Math.max(startTime + 0.35, endTime - 0.35),
+    );
+    return { ...cand, startTime, peakTime, endTime };
+  };
+
+  const overlapsExisting = (cand: HighlightClip, list: HighlightClip[]) =>
+    list.some(
+      (p) =>
+        Math.abs(cand.peakTime - p.peakTime) < 2.2 ||
+        (cand.startTime < p.endTime - 0.5 && cand.endTime > p.startTime + 0.5),
+    );
+
+  const MAX_CLIPS = 5;
+  const picked: HighlightClip[] = [];
+  const ranked = [...allCandidates].sort((a, b) => b.scoreWeight - a.scoreWeight);
+
+  // ── PASS 1: Guaranteed Variety Across Categories (Jumps, Rails, Snowballs, Jerry Freezes, Cliffs!) ──
+  const categoryOrder: HighlightCategory[] =
+    rideStyle === "arcade"
+      ? ["jerry_freeze", "snowball", "jump", "rail", "cliff"]
+      : rideStyle === "park"
+        ? ["jump", "rail", "jerry_freeze", "snowball", "cliff"]
+        : ["cliff", "jump", "rail", "jerry_freeze", "snowball"];
+
+  for (const cat of categoryOrder) {
+    if (picked.length >= MAX_CLIPS) break;
+    const bestForCat = ranked.find(
+      (cand) => cand.category === cat && !overlapsExisting(cand, picked),
+    );
+    if (bestForCat) {
+      picked.push(clampClip(bestForCat));
+    }
+  }
+
+  // ── PASS 2: Fill Remaining Slots with Highest-Weighted Non-Overlapping Action ──
+  for (const cand of ranked) {
+    if (picked.length >= MAX_CLIPS) break;
+    if (overlapsExisting(cand, picked)) continue;
+    const sameCatCount = picked.filter((p) => p.category === cand.category).length;
+    if (sameCatCount >= 2 && ranked.some((o) => o.category !== cand.category && !overlapsExisting(o, picked))) {
+      continue;
+    }
+    picked.push(clampClip(cand));
   }
 
   // Fallback highlight if rider straightlined without trick callouts: pick their fastest carve section!
@@ -287,6 +442,7 @@ export function buildHighlightReel(ctx: SnowSimContext): HighlightClip[] {
     const endTime = clamp(peakTime + 2.0, Math.min(maxT, startTime + 2.2), maxT);
     picked.push({
       id: 1,
+      category: "speed",
       title: `⚡ TOP SPEED LINE`,
       subtitle: `${Math.round(bestFrame.speedKmh)} KM/H FULL SEND`,
       points: 0,
@@ -361,10 +517,90 @@ export function sampleReplayStateInto(
   s.sprayIntensity = a.sprayIntensity + (b.sprayIntensity - a.sprayIntensity) * u;
   s.immunityTimer = a.immunityTimer + (b.immunityTimer - a.immunityTimer) * u;
   s.polePlantTimer = 0;
-  s.throwAnimTimer = 0;
+  s.throwAnimTimer = a.throwAnimTimer + (b.throwAnimTimer - a.throwAnimTimer) * u;
   s.wipeoutTimer = 0;
   s.bumpChatter = 0;
   s.overSpeedChatter = 0;
+}
+
+/**
+ * Reconstructs flying snowballs, frost impact bursts, and Jerry freeze states at exact replay timestamp `t`
+ * so snowball barrages and frozen Jerrys play back faithfully at any scrubbed time or slow-mo speed!
+ */
+export function applyReplayEntitiesAtTime(
+  ctx: SnowSimContext,
+  config: MountainConfig,
+  t: number,
+): void {
+  // 1) Reconstruct flying snowballs & their impact frost bursts
+  ctx.projectiles.length = 0;
+  ctx.bursts.length = 0;
+  const gSnow = GRAVITY * 0.42;
+
+  for (let i = 0; i < ctx.replaySnowballs.length; i++) {
+    const rec = ctx.replaySnowballs[i];
+    if (t >= rec.spawnTime && t <= rec.endTime) {
+      const dt = t - rec.spawnTime;
+      ctx.projectiles.push({
+        id: rec.id,
+        active: true,
+        x: rec.x0 + rec.vx * dt,
+        y: rec.y0 + rec.vy * dt - 0.5 * gSnow * dt * dt,
+        z: rec.z0 + rec.vz * dt,
+        vx: rec.vx,
+        vy: rec.vy - gSnow * dt,
+        vz: rec.vz,
+        life: Math.max(0.05, rec.endTime - t),
+      });
+    }
+    if (
+      rec.hitX !== undefined &&
+      rec.hitY !== undefined &&
+      rec.hitZ !== undefined &&
+      t >= rec.endTime &&
+      t <= rec.endTime + 0.72
+    ) {
+      ctx.bursts.push({
+        x: rec.hitX,
+        y: rec.hitY,
+        z: rec.hitZ,
+        age: t - rec.endTime,
+        color: rec.hitColor ?? "#7dd3fc",
+        intensity: 1.55,
+      });
+    }
+  }
+
+  // 2) Reconstruct frozen Jerry trajectories (skiing smoothly before hit -> frozen ice-block tumble on impact!)
+  for (let i = 0; i < ctx.replayJerryFreezes.length; i++) {
+    const ev = ctx.replayJerryFreezes[i];
+    const j = ctx.world.jerrys.find((jr) => jr.id === ev.jerryId);
+    if (!j) continue;
+
+    if (t < ev.hitTime) {
+      // Extrapolate Jerry cleanly uphill/pre-impact so you watch them weave right into your snowball!
+      const dtBefore = clamp(ev.hitTime - t, 0, 5.0);
+      j.bonked = false;
+      j.bonkTimer = 0;
+      j.grabbedByBearId = -1;
+      j.x = ev.hitX - ev.preVx * dtBefore;
+      j.z = ev.hitZ - ev.preVz * dtBefore;
+      j.y = sampleMountainHeight(j.x, j.z, config, ctx.world.kickers, ctx.world.cliffBands);
+      j.headingRad = ev.headingRad;
+    } else {
+      const dtAfter = t - ev.hitTime;
+      j.bonked = true;
+      j.grabbedByBearId = -1;
+      j.bonkTimer = Math.max(0, 2.6 - dtAfter);
+      if (dtAfter < 2.6) {
+        const gBonk = GRAVITY * 1.15;
+        j.x = ev.hitX + ev.bonkVx * dtAfter;
+        j.z = ev.hitZ + ev.bonkVz * dtAfter;
+        const groundY = sampleMountainHeight(j.x, j.z, config, ctx.world.kickers, ctx.world.cliffBands);
+        j.y = Math.max(groundY, ev.hitY + ev.bonkVy * dtAfter - 0.5 * gBonk * dtAfter * dtAfter);
+      }
+    }
+  }
 }
 
 export function createInitialSnowState(
@@ -691,17 +927,33 @@ function launchSnowball(s: SnowSimState, ctx: SnowSimContext, config: MountainCo
     vz = (dz / d3) * launchSpeed;
   }
 
+  const projId = ctx.nextProjectileId++;
+  const spawnX = s.x + fwdX * 0.85;
+  const spawnY = s.y + s.airHeightM + 1.35;
+  const spawnZ = s.z + fwdZ * 0.85;
   ctx.projectiles.push({
-    id: ctx.nextProjectileId++,
+    id: projId,
     active: true,
-    x: s.x + fwdX * 0.85,
-    y: s.y + s.airHeightM + 1.35,
-    z: s.z + fwdZ * 0.85,
+    x: spawnX,
+    y: spawnY,
+    z: spawnZ,
     vx,
     vy,
     vz,
     life: 2.1,
   });
+  ctx.replaySnowballs.push({
+    id: projId,
+    spawnTime: s.runTimeSec,
+    endTime: s.runTimeSec + 2.1,
+    x0: spawnX,
+    y0: spawnY,
+    z0: spawnZ,
+    vx,
+    vy,
+    vz,
+  });
+  ctx.snowballThrowTimes.push(s.runTimeSec);
 
   setBanner(s, `❄️ SNOWBALL LAUNCHED! (${s.snowballs} LEFT)`, "power", 0.95);
 }
@@ -1040,6 +1292,7 @@ export function stepSnowPhysics(
         const grindLen = s.railGrindSec;
         recordHighlightCandidate(
           ctx,
+          "rail",
           isLog ? "🪵 BACKCOUNTRY LOG SLIDE" : "🛹 PARK RAIL SLIDE",
           `${grindLen.toFixed(1)}s SLIDE · CLEAN EXIT`,
           finishBonus,
@@ -1153,6 +1406,7 @@ export function stepSnowPhysics(
             const grindLen = s.railGrindSec;
             recordHighlightCandidate(
               ctx,
+              "rail",
               isLog ? "🪵 LOG SLIDE POP-OUT" : "🛹 RAIL POP-OUT",
               `${grindLen.toFixed(1)}s GRIND · STYLISH POP`,
               popBonus,
@@ -1875,6 +2129,7 @@ export function stepSnowPhysics(
                 s.airPeakHeightM * 75;
               recordHighlightCandidate(
                 ctx,
+                isRealCliffDrop ? "cliff" : "jump",
                 hlTitle,
                 hlSub,
                 airPts,
@@ -2213,6 +2468,8 @@ function stepWorldEntities(
       const dx = pr.x - j.x;
       const dz = pr.z - j.z;
       if (dx * dx + dz * dz < 5.6) {
+        const preVx = j.vx;
+        const preVz = j.vz;
         j.bonked = true;
         j.bonkTimer = 2.6;
         const sideKick = j.x >= s.x ? 1 : -1;
@@ -2224,9 +2481,42 @@ function stepWorldEntities(
         s.immunityDuration = 4.0;
         awardPoints(s, 600, false);
         spawnBurst(ctx, j.x, j.y + 1.1, j.z, "#7dd3fc", 1.5);
+        const sbRec = ctx.replaySnowballs.find((r) => r.id === pr.id);
+        if (sbRec) {
+          sbRec.endTime = s.runTimeSec;
+          sbRec.hitX = j.x;
+          sbRec.hitY = j.y + 1.1;
+          sbRec.hitZ = j.z;
+          sbRec.hitColor = "#7dd3fc";
+        }
+        ctx.replayJerryFreezes.push({
+          jerryId: j.id,
+          hitTime: s.runTimeSec,
+          hitX: j.x,
+          hitY: j.y,
+          hitZ: j.z,
+          bonkVx: j.bonkVx,
+          bonkVy: j.bonkVy,
+          bonkVz: j.bonkVz,
+          preVx,
+          preVz,
+          headingRad: j.headingRad,
+        });
+        ctx.jerryFreezeTimes.push(s.runTimeSec);
+        recordHighlightCandidate(
+          ctx,
+          "jerry_freeze",
+          "🥶 JERRY FROZEN SOLID!",
+          "DIRECT SNOWBALL HIT · FROST SHIELD",
+          600,
+          960 + s.jerrysBonked * 90,
+          s.runTimeSec - 1.55,
+          s.runTimeSec,
+          s.runTimeSec + 1.65,
+        );
         setBanner(
           s,
-          "❄️ JERRY BONKED! +600 · FROST IMMUNITY ACTIVE!",
+          "🥶 JERRY FROZEN! +600 · FROST IMMUNITY ACTIVE!",
           "power",
           1.9,
           "You're shielded from crashing while your Frost Aura glows!",
@@ -2263,6 +2553,25 @@ function stepWorldEntities(
           const pts = hadJerry ? 1100 : 900;
           awardPoints(s, pts, false);
           spawnBurst(ctx, b.x, b.y + 1.3, b.z, "#bae6fd", 1.7);
+          const sbRec = ctx.replaySnowballs.find((r) => r.id === pr.id);
+          if (sbRec) {
+            sbRec.endTime = s.runTimeSec;
+            sbRec.hitX = b.x;
+            sbRec.hitY = b.y + 1.3;
+            sbRec.hitZ = b.z;
+            sbRec.hitColor = "#bae6fd";
+          }
+          recordHighlightCandidate(
+            ctx,
+            "snowball",
+            hadJerry ? "🐻🤡❄️ JERRY RESCUE SNIPE!" : "🐻❄️ BEAR SNOWBALLED!",
+            hadJerry ? "SAVED JERRY FROM BEAR · FROST SHIELD" : "DIRECT BEAR HIT · FROST IMMUNITY",
+            pts,
+            pts + 320,
+            s.runTimeSec - 1.5,
+            s.runTimeSec,
+            s.runTimeSec + 1.6,
+          );
           setBanner(
             s,
             hadJerry
@@ -2289,6 +2598,25 @@ function stepWorldEntities(
           s.immunityDuration = 4.0;
           awardPoints(s, 750, false);
           spawnBurst(ctx, m.x, m.y + 1.6, m.z, "#bae6fd", 1.65);
+          const sbRec = ctx.replaySnowballs.find((r) => r.id === pr.id);
+          if (sbRec) {
+            sbRec.endTime = s.runTimeSec;
+            sbRec.hitX = m.x;
+            sbRec.hitY = m.y + 1.6;
+            sbRec.hitZ = m.z;
+            sbRec.hitColor = "#bae6fd";
+          }
+          recordHighlightCandidate(
+            ctx,
+            "snowball",
+            "🫎❄️ MOOSE SNOWBALL SNIPE!",
+            "BULL MOOSE FROZEN · FROST IMMUNITY",
+            750,
+            1020,
+            s.runTimeSec - 1.5,
+            s.runTimeSec,
+            s.runTimeSec + 1.55,
+          );
           setBanner(s, "🫎❄️ MOOSE SNOWBALLED! +750 · FROST IMMUNITY ACTIVE!", "power", 2.0);
           hitSomething = true;
           break;
@@ -2299,7 +2627,16 @@ function stepWorldEntities(
     const groundY = sampleMountainHeight(pr.x, pr.z, config, world.kickers, world.cliffBands);
     if (hitSomething || pr.life <= 0 || pr.y < groundY - 0.2) {
       if (!hitSomething) {
-        spawnBurst(ctx, pr.x, Math.max(groundY + 0.1, pr.y), pr.z, "#e0f2fe", 0.55);
+        const impactY = Math.max(groundY + 0.1, pr.y);
+        spawnBurst(ctx, pr.x, impactY, pr.z, "#e0f2fe", 0.55);
+        const sbRec = ctx.replaySnowballs.find((r) => r.id === pr.id);
+        if (sbRec) {
+          sbRec.endTime = s.runTimeSec;
+          sbRec.hitX = pr.x;
+          sbRec.hitY = impactY;
+          sbRec.hitZ = pr.z;
+          sbRec.hitColor = "#e0f2fe";
+        }
       }
       projectiles.splice(i, 1);
     }

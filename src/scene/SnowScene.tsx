@@ -10,6 +10,8 @@ import type {
   GraphicsQuality,
   HighlightClip,
   MountainConfig,
+  ReplayCameraMode,
+  ReplayMode,
   RideStyle,
   SnowSimState,
 } from "../sim/types";
@@ -17,6 +19,7 @@ import { MOUNTAIN_PRESETS } from "../sim/mountainPresets";
 import { sampleMountainHeight, setActiveTerrainShape } from "../sim/mountainField";
 import {
   type SnowSimContext,
+  applyReplayEntitiesAtTime,
   sampleReplayStateInto,
   stepSnowPhysics,
 } from "../sim/snowPhysics";
@@ -36,11 +39,16 @@ interface SnowSceneProps {
   simPaused?: boolean;
   worldVersion: number;
   replayActive?: boolean;
+  replayMode?: ReplayMode;
   replayClip?: HighlightClip | null;
   replayClipKey?: string;
   replayPaused?: boolean;
   replaySlowMo?: boolean;
-  onReplayTick?: (progress01: number, inSlowMo: boolean) => void;
+  replaySpeed?: number;
+  replayCamera?: ReplayCameraMode;
+  replaySeekNonce?: number;
+  replaySeekProgress?: number;
+  onReplayTick?: (progress01: number, inSlowMo: boolean, currentTimeSec: number) => void;
   onReplayClipComplete?: () => void;
   simTimeRef: React.MutableRefObject<number>;
   simStateRef: React.MutableRefObject<SnowSimState>;
@@ -162,10 +170,15 @@ function SimulationRig({
   simPaused = false,
   worldVersion,
   replayActive = false,
+  replayMode = "highlights",
   replayClip = null,
   replayClipKey = "",
   replayPaused = false,
   replaySlowMo = true,
+  replaySpeed = 1,
+  replayCamera = "big_line",
+  replaySeekNonce = 0,
+  replaySeekProgress = 0,
   onReplayTick,
   onReplayClipComplete,
   simTimeRef,
@@ -179,6 +192,7 @@ function SimulationRig({
   const replayHudAccum = useRef(0);
   const replayTimeRef = useRef(0);
   const lastReplayKeyRef = useRef("");
+  const lastSeekNonceRef = useRef(0);
   const clipCompletedSentRef = useRef(false);
   const desiredPos = useMemo(() => new Vector3(), []);
   const desiredLook = useMemo(() => new Vector3(), []);
@@ -233,7 +247,8 @@ function SimulationRig({
     let replayClipProgress = 0;
 
     if (replayActive && replayClip && simCtxRef.current.replayFrames.length > 0) {
-      // ── BIG LINE HIGHLIGHT REEL PLAYBACK (LIVE 3D WEBGPU KEYFRAME REPLAY!) ──
+      // ── HIGHLIGHT REEL & FULL RUN REPLAY PLAYBACK (LIVE 3D WEBGPU KEYFRAME REPLAY!) ──
+      const span = Math.max(0.2, replayClip.endTime - replayClip.startTime);
       if (lastReplayKeyRef.current !== replayClipKey) {
         lastReplayKeyRef.current = replayClipKey;
         replayTimeRef.current = replayClip.startTime;
@@ -243,35 +258,51 @@ function SimulationRig({
         orbitOffset.current.pitch = 0;
       }
 
+      if (lastSeekNonceRef.current !== replaySeekNonce) {
+        lastSeekNonceRef.current = replaySeekNonce;
+        replayTimeRef.current =
+          replayClip.startTime + Math.max(0, Math.min(1, replaySeekProgress)) * span;
+        clipCompletedSentRef.current = false;
+        snapReplayCamera = true;
+      }
+
+      const isFullReplay = replayMode === "full";
       const distToPeak = Math.abs(replayTimeRef.current - replayClip.peakTime);
-      const inSlowMoZone = replaySlowMo && distToPeak < 0.78;
+      const inSlowMoZone = !isFullReplay && replaySlowMo && distToPeak < 0.78;
       if (!replayPaused) {
-        // Smooth broadcast slow-motion around the apex of the trick!
-        const slowFactor = replaySlowMo
-          ? distToPeak < 0.55
-            ? 0.42
-            : distToPeak < 1.15
-              ? 0.42 + ((distToPeak - 0.55) / 0.6) * 0.53
-              : 0.95
-          : 1.0;
-        replayTimeRef.current += dt * slowFactor;
+        // Highlights: auto slow-mo at trick/freeze peak; Full Replay: user-selectable speed (0.5×–2×)!
+        const rate = isFullReplay
+          ? replaySpeed
+          : replaySlowMo
+            ? distToPeak < 0.55
+              ? 0.42
+              : distToPeak < 1.15
+                ? 0.42 + ((distToPeak - 0.55) / 0.6) * 0.53
+                : 0.95
+            : 1.0;
+        replayTimeRef.current += dt * rate;
         if (replayTimeRef.current >= replayClip.endTime) {
-          replayTimeRef.current = replayClip.endTime;
-          if (!clipCompletedSentRef.current) {
-            clipCompletedSentRef.current = true;
-            onReplayClipComplete?.();
+          if (isFullReplay) {
+            replayTimeRef.current = replayClip.startTime;
+            snapReplayCamera = true;
+          } else {
+            replayTimeRef.current = replayClip.endTime;
+            if (!clipCompletedSentRef.current) {
+              clipCompletedSentRef.current = true;
+              onReplayClipComplete?.();
+            }
           }
         }
       }
 
       sampleReplayStateInto(s, simCtxRef.current.replayFrames, replayTimeRef.current);
-      const span = Math.max(0.2, replayClip.endTime - replayClip.startTime);
+      applyReplayEntitiesAtTime(simCtxRef.current, mountain, replayTimeRef.current);
       replayClipProgress = Math.max(0, Math.min(1, (replayTimeRef.current - replayClip.startTime) / span));
 
       replayHudAccum.current += dt;
       if (replayHudAccum.current >= 0.055 || snapReplayCamera) {
         replayHudAccum.current = 0;
-        onReplayTick?.(replayClipProgress, inSlowMoZone);
+        onReplayTick?.(replayClipProgress, inSlowMoZone, replayTimeRef.current);
       }
     } else {
       lastReplayKeyRef.current = "";
@@ -298,10 +329,13 @@ function SimulationRig({
     const cliffBands = simCtxRef.current.world.cliffBands;
     const smoothSlopeY = sampleMountainHeight(s.x, s.z, smoothMountain, emptyKickers, cliffBands);
 
-    if (replayActive && replayClip) {
-      // ── CINEMATIC BIG LINE HIGHLIGHT CAMERA: FRONT-OF-FACE SWEEP SHOWING THE FULL TRICK! ──
-      const sweepAzimuth = -0.58 + (replayClipProgress - 0.5) * 0.26 + yaw;
-      const dist = 34.0;
+    if (replayActive && replayClip && replayCamera === "big_line") {
+      // ── CINEMATIC BIG LINE CAMERA: FRONT-OF-FACE SWEEP SHOWING TRICKS, RAILS & SNOWBALLS! ──
+      const sweepAzimuth =
+        replayMode === "full"
+          ? -0.52 + Math.sin(replayClipProgress * Math.PI * 3) * 0.16 + yaw
+          : -0.58 + (replayClipProgress - 0.5) * 0.26 + yaw;
+      const dist = replayMode === "full" ? 36.0 : 34.0;
       const camX = s.x + Math.sin(sweepAzimuth) * dist;
       const camZ = s.z - Math.cos(sweepAzimuth) * dist;
       const camGroundY = sampleMountainHeight(camX, camZ, smoothMountain, emptyKickers, cliffBands);
@@ -534,10 +568,15 @@ function SceneBridge() {
         simPaused={props.simPaused}
         worldVersion={props.worldVersion}
         replayActive={props.replayActive}
+        replayMode={props.replayMode}
         replayClip={props.replayClip}
         replayClipKey={props.replayClipKey}
         replayPaused={props.replayPaused}
         replaySlowMo={props.replaySlowMo}
+        replaySpeed={props.replaySpeed}
+        replayCamera={props.replayCamera}
+        replaySeekNonce={props.replaySeekNonce}
+        replaySeekProgress={props.replaySeekProgress}
         onReplayTick={props.onReplayTick}
         onReplayClipComplete={props.onReplayClipComplete}
         simTimeRef={props.simTimeRef}

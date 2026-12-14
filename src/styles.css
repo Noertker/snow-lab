@@ -1180,6 +1180,24 @@ body,
   box-shadow: 0 12px 26px rgba(3, 105, 161, 0.36);
 }
 
+.cta-full-replay {
+  border: 1px solid #0284c7;
+  background: linear-gradient(135deg, #0f2942, #1e4b73);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  padding: 11px 16px;
+  border-radius: 12px;
+  cursor: pointer;
+  box-shadow: 0 10px 22px rgba(15, 41, 66, 0.25);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.cta-full-replay:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 26px rgba(15, 41, 66, 0.35);
+}
+
 /* ── Big Line Highlight Reel Broadcast Overlay ─────────────────────────────── */
 .replay-overlay {
   position: fixed;
@@ -1288,6 +1306,38 @@ body,
   gap: 8px;
 }
 
+.replay-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.replay-mode-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.replay-mode-tab {
+  border: 1px solid #c9dff2;
+  background: #f4faff;
+  color: #1e3a5f;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 5px 11px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.replay-mode-tab.active {
+  background: linear-gradient(135deg, #0f2942, #0369a1);
+  border-color: #0369a1;
+  color: #ffffff;
+}
+
 .replay-clip-pills {
   display: flex;
   flex-wrap: wrap;
@@ -1313,10 +1363,15 @@ body,
 }
 
 .replay-progress-track {
-  height: 5px;
+  position: relative;
+  height: 8px;
   border-radius: 999px;
   background: #dbeaf7;
-  overflow: hidden;
+  overflow: visible;
+}
+
+.replay-progress-scrub {
+  cursor: pointer;
 }
 
 .replay-progress-fill {
@@ -1324,6 +1379,19 @@ body,
   border-radius: 999px;
   background: linear-gradient(90deg, #0284c7, #38bdf8);
   transition: width 0.06s linear;
+}
+
+.replay-highlight-marker {
+  position: absolute;
+  top: -2px;
+  width: 5px;
+  height: 12px;
+  margin-left: -2.5px;
+  border-radius: 3px;
+  background: #f59e0b;
+  border: 1px solid #ffffff;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.75);
+  pointer-events: none;
 }
 
 .replay-controls-row {

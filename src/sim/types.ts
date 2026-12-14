@@ -540,10 +540,54 @@ export interface ReplayFrame {
   mogulAbsorbPose: number;
   sprayIntensity: number;
   immunityTimer: number;
+  throwAnimTimer: number;
+}
+
+export type HighlightCategory =
+  | "jump"
+  | "rail"
+  | "cliff"
+  | "snowball"
+  | "jerry_freeze"
+  | "speed";
+
+export type ReplayMode = "highlights" | "full";
+
+export type ReplayCameraMode = "big_line" | "chase";
+
+export interface ReplaySnowballRecord {
+  id: number;
+  spawnTime: number;
+  endTime: number;
+  x0: number;
+  y0: number;
+  z0: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  hitX?: number;
+  hitY?: number;
+  hitZ?: number;
+  hitColor?: string;
+}
+
+export interface ReplayJerryFreezeEvent {
+  jerryId: number;
+  hitTime: number;
+  hitX: number;
+  hitY: number;
+  hitZ: number;
+  bonkVx: number;
+  bonkVy: number;
+  bonkVz: number;
+  preVx: number;
+  preVz: number;
+  headingRad: number;
 }
 
 export interface HighlightClip {
   id: number;
+  category: HighlightCategory;
   title: string;
   subtitle: string;
   points: number;
