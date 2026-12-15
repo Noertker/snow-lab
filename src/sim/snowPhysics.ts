@@ -33,6 +33,13 @@ import {
 } from "./mountainField";
 
 const SNOWBALL_MILESTONE_PTS = 1200;
+
+function wrapAngle(rad: number): number {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a <= -Math.PI) a += Math.PI * 2;
+  return a;
+}
 const GRAVITY = 9.81;
 
 export interface SnowSimContext {
@@ -1669,8 +1676,9 @@ export function stepSnowPhysics(
     (1 - s.speedCheckBlend * 0.18);
 
   if (!isAirborne) {
-    s.headingRad += s.edgeLean * baseTurnRate * boostCarveBonus * powderFloatPenalty * dt;
-    s.headingRad = clamp(s.headingRad, -styleP.maxHeadingRad, styleP.maxHeadingRad);
+    s.headingRad = wrapAngle(
+      s.headingRad + s.edgeLean * baseTurnRate * boostCarveBonus * powderFloatPenalty * dt,
+    );
     // Never unwind a completed flip during the final 0.24m right before touchdown!
     if (!s.wasAirborne) {
       s.airPitchTweak += (0 - s.airPitchTweak) * expDamp(12, dt);
