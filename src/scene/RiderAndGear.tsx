@@ -141,11 +141,14 @@ export function RiderAndGear({
   const headRef = useRef<Group>(null);
   const leftArmRef = useRef<Group>(null);
   const rightArmRef = useRef<Group>(null);
+  const leftPoleRef = useRef<Group>(null);
+  const rightPoleRef = useRef<Group>(null);
   const leftLegRef = useRef<Group>(null);
   const rightLegRef = useRef<Group>(null);
   const leftSkiRef = useRef<Group>(null);
   const rightSkiRef = useRef<Group>(null);
   const skiCrossBlendRef = useRef(0);
+  const mountLiftRef = useRef(0);
   const gearGroupRef = useRef<Group>(null);
   const shieldRef = useRef<Mesh>(null);
   const sprayRef = useRef<InstancedMesh>(null);
@@ -204,9 +207,27 @@ export function RiderAndGear({
     const isSki = gear.discipline === "ski";
     const isWipeout = s.phase === "wipeout";
     const isLiftRide = (s.phase === "lift_load" && s.liftProgress >= 0.35) || (s.phase === "finished" && s.caughtBaseLift);
+    const isDrivingSnowmobile = Boolean(s.porcupineRescue?.active && s.porcupineRescue.phase === "driving");
+    const isRidingAnimal = !isDrivingSnowmobile && !isLiftRide && !isWipeout && s.ridingAnimalKind !== "none";
+    const isMounted = isDrivingSnowmobile || isRidingAnimal;
+
+    const targetMountLift = isDrivingSnowmobile
+      ? 0.55
+      : isRidingAnimal
+        ? s.ridingAnimalKind === "moose"
+          ? 1.55
+          : 1.25
+        : 0;
+    mountLiftRef.current += (targetMountLift - mountLiftRef.current) * (1 - Math.exp(-16 * dt));
+
+    if (gearGroupRef.current) {
+      gearGroupRef.current.visible = !isMounted;
+    }
+    if (leftPoleRef.current) leftPoleRef.current.visible = !isMounted;
+    if (rightPoleRef.current) rightPoleRef.current.visible = !isMounted;
 
     if (rootRef.current) {
-      rootRef.current.position.set(s.x, s.y + s.airHeightM + 0.045, s.z);
+      rootRef.current.position.set(s.x, s.y + s.airHeightM + 0.045 + mountLiftRef.current, s.z);
       rootRef.current.rotation.order = "YXZ";
 
       if (isWipeout) {
@@ -215,6 +236,10 @@ export function RiderAndGear({
         rootRef.current.rotation.y = -s.headingRad + elapsed * 4.5 * settle;
         rootRef.current.rotation.x = s.pitchRad + Math.sin(elapsed * 6.2) * 1.35 * settle;
         rootRef.current.rotation.z = -s.rollRad + Math.cos(elapsed * 5.8) * 1.55 * settle;
+      } else if (isMounted) {
+        rootRef.current.rotation.y = -s.headingRad;
+        rootRef.current.rotation.x = s.pitchRad * 0.5;
+        rootRef.current.rotation.z = -s.edgeLean * 0.16;
       } else {
         // Speed-check kicks skis/board sharply sideways across the fall line!
         const speedCheckYaw = s.speedCheckBlend * s.speedCheckDir * 1.05;
@@ -239,51 +264,63 @@ export function RiderAndGear({
       }
     }
 
-    // ── Articulated Rider Stance, Crouch Pump, Mogul Knee Absorption, Pole Plant & Grabs ──
-    const crouch = isLiftRide ? 0 : Math.min(1, s.crouchDepth + s.mogulAbsorbPose * 0.58);
-    const pumpBounce = isLiftRide ? 0 : Math.sin(s.pumpPulse * Math.PI) * 0.22;
-    const isGrabbing = !isLiftRide && s.activeGrab !== "none";
-    const seatDip = isLiftRide ? 0.3 : 0;
+    // ── Articulated Rider Stance, Crouch Pump, Mogul Knee Absorption, Pole Plant, Grabs & Mounts ──
+    const crouch = isLiftRide || isMounted ? 0 : Math.min(1, s.crouchDepth + s.mogulAbsorbPose * 0.58);
+    const pumpBounce = isLiftRide || isMounted ? 0 : Math.sin(s.pumpPulse * Math.PI) * 0.22;
+    const isGrabbing = !isLiftRide && !isMounted && s.activeGrab !== "none";
+    const seatDip = isLiftRide ? 0.3 : isDrivingSnowmobile ? 0.48 : isRidingAnimal ? 0.36 : 0;
     const hipY = 0.94 - crouch * 0.28 + pumpBounce - (isGrabbing ? 0.2 : 0) - seatDip;
 
     if (bodyRef.current) {
       bodyRef.current.visible = !hideRiderBody;
       bodyRef.current.position.y = hipY;
-      bodyRef.current.position.z = isLiftRide ? 0.08 : 0;
-      // Seated straight facing uphill on chairlift; otherwise snowboarders ride sideways & skiers face forward!
-      bodyRef.current.rotation.y = isLiftRide
-        ? 0
-        : isSki
-          ? s.isSwitch
-            ? (s.edgeLean >= 0 ? 0.42 : -0.42)
-            : 0
-          : -1.22;
+      bodyRef.current.position.z = isLiftRide ? 0.08 : isDrivingSnowmobile ? 0.22 : isRidingAnimal ? 0.06 : 0;
+      // Seated straight facing forward on chairlift, snowmobile, or animal back; otherwise ski/board stance!
+      bodyRef.current.rotation.y =
+        isLiftRide || isMounted
+          ? 0
+          : isSki
+            ? s.isSwitch
+              ? (s.edgeLean >= 0 ? 0.42 : -0.42)
+              : 0
+            : -1.22;
     }
 
     if (torsoRef.current) {
       // Right-hand rule around +X: positive rotation.x leans BACK (+Z), negative leans FORWARD (-Z)!
       const torsoPitch = isLiftRide
         ? 0.11 // relaxed upright lean gently BACK against the chairlift backrest!
-        : -(0.14 + crouch * 0.44 + (isGrabbing ? 0.36 : 0));
+        : isDrivingSnowmobile
+          ? -0.38 // leaning forward gripping snowmobile handlebars!
+          : isRidingAnimal
+            ? -0.44 + Math.sin(t * 10) * 0.05 // dynamic rodeo riding crouch!
+            : -(0.14 + crouch * 0.44 + (isGrabbing ? 0.36 : 0));
       torsoRef.current.rotation.x = torsoPitch;
-      torsoRef.current.rotation.z = isLiftRide ? 0 : -s.edgeLean * 0.18 * (s.isSwitch ? -1 : 1);
+      torsoRef.current.rotation.z = isLiftRide
+        ? 0
+        : isMounted
+          ? -s.edgeLean * 0.14
+          : -s.edgeLean * 0.18 * (s.isSwitch ? -1 : 1);
     }
 
     if (headRef.current) {
-      // Glance back over the shoulder downhill when skiing Switch; look calmly uphill on chairlift!
-      headRef.current.rotation.y = isLiftRide
-        ? 0
-        : isSki
-          ? s.isSwitch
-            ? (s.edgeLean >= 0 ? 1.15 : -1.15)
-            : s.edgeLean * 0.24
-          : s.isSwitch
-            ? -1.12
-            : 1.12;
-      headRef.current.rotation.x = isLiftRide ? -0.06 : crouch * 0.28;
+      // Glance back over the shoulder downhill when skiing Switch; look forward on mounts & chairlift!
+      headRef.current.rotation.y =
+        isLiftRide || isMounted
+          ? isMounted
+            ? s.edgeLean * 0.22
+            : 0
+          : isSki
+            ? s.isSwitch
+              ? (s.edgeLean >= 0 ? 1.15 : -1.15)
+              : s.edgeLean * 0.24
+            : s.isSwitch
+              ? -1.12
+              : 1.12;
+      headRef.current.rotation.x = isLiftRide ? -0.06 : isMounted ? 0.2 : crouch * 0.28;
     }
 
-    // Arms: Chairlift Safety Bar, Grab Reach (Mid-Air), Rail Balance, or Skiing / Snowball Throw!
+    // Arms: Chairlift Safety Bar, Snowmobile Handlebars, Animal Rodeo Ride, Grab Reach, Rail Balance, or Skiing!
     // Note: arm meshes extend along -Y, so POSITIVE rotation.x reaches FORWARD (-Z)!
     const poleActive = s.polePlantTimer > 0;
     const poleArc = poleActive ? Math.sin((s.polePlantTimer / 0.38) * Math.PI) : 0;
@@ -294,6 +331,15 @@ export function RiderAndGear({
         // Seated calmly with hands resting FORWARD on the yellow chairlift safety bar!
         leftArmRef.current.rotation.set(0.84, 0, -0.1);
         rightArmRef.current.rotation.set(0.84, 0, 0.1);
+      } else if (isDrivingSnowmobile) {
+        // Lean forward gripping the snowmobile handlebars!
+        leftArmRef.current.rotation.set(1.02, 0, -0.16);
+        rightArmRef.current.rotation.set(1.02 + throwArc * 0.9, 0, 0.16);
+      } else if (isRidingAnimal) {
+        // Left hand gripping bear/moose back, right arm waving in a wild rodeo balance!
+        const rodeoWave = Math.sin(t * 9.5) * 0.26;
+        leftArmRef.current.rotation.set(0.92, 0, -0.22);
+        rightArmRef.current.rotation.set(0.36 + throwArc * 1.3, 0, 1.18 + rodeoWave);
       } else if (isGrabbing) {
         // Reach down to grab ski/board edge!
         leftArmRef.current.rotation.set(1.05, 0, -0.35);
@@ -342,6 +388,14 @@ export function RiderAndGear({
         const dangleSwing = Math.sin(t * 2.1) * 0.045;
         leftLegRef.current.rotation.set(0.32 + dangleSwing, 0, 0);
         rightLegRef.current.rotation.set(0.32 - dangleSwing, 0, 0);
+      } else if (isDrivingSnowmobile) {
+        // Seated cleanly straddling the snowmobile bench with boots planted on the footwells!
+        leftLegRef.current.rotation.set(0.55, 0, -0.28);
+        rightLegRef.current.rotation.set(0.55, 0, 0.28);
+      } else if (isRidingAnimal) {
+        // Straddling the bear or moose back securely in a riding crouch!
+        leftLegRef.current.rotation.set(0.42, 0, -0.4);
+        rightLegRef.current.rotation.set(0.42, 0, 0.4);
       } else {
         const kneeBend = 0.16 + crouch * 0.55 + (isGrabbing ? (isSki ? 0.88 : 0.68) : 0);
         leftLegRef.current.rotation.x = -kneeBend;
@@ -474,7 +528,7 @@ export function RiderAndGear({
         trackMesh.instanceMatrix.needsUpdate = true;
         trackCursorRef.current = 0;
         lastTrackPosRef.current = { x: s.x, z: s.z };
-      } else if (s.phase === "riding" && s.airHeightM <= 0.08 && !s.onRail) {
+      } else if (s.phase === "riding" && s.airHeightM <= 0.08 && !s.onRail && !isMounted) {
         const dx = s.x - lastTrackPosRef.current.x;
         const dz = s.z - lastTrackPosRef.current.z;
         if (dx * dx + dz * dz >= 0.72) {
@@ -652,7 +706,7 @@ export function RiderAndGear({
                 <meshStandardMaterial color="#0f172a" roughness={0.7} />
               </mesh>
               {isSki && (
-                <group position={[0, -0.5, 0]} rotation={[-0.72, 0, 0]}>
+                <group ref={leftPoleRef} position={[0, -0.5, 0]} rotation={[-0.72, 0, 0]}>
                   <mesh position={[0, -0.54, 0]}>
                     <cylinderGeometry args={[0.014, 0.011, 1.18, 6]} />
                     <meshStandardMaterial color="#cbd5e1" metalness={0.7} roughness={0.25} />
@@ -676,7 +730,7 @@ export function RiderAndGear({
                 <meshStandardMaterial color="#0f172a" roughness={0.7} />
               </mesh>
               {isSki && (
-                <group position={[0, -0.5, 0]} rotation={[-0.72, 0, 0]}>
+                <group ref={rightPoleRef} position={[0, -0.5, 0]} rotation={[-0.72, 0, 0]}>
                   <mesh position={[0, -0.54, 0]}>
                     <cylinderGeometry args={[0.014, 0.011, 1.18, 6]} />
                     <meshStandardMaterial color="#cbd5e1" metalness={0.7} roughness={0.25} />

@@ -4,7 +4,7 @@ export type RideStyle = "big_mtn" | "park" | "arcade";
 
 export type MountainPresetId = "bluebird" | "moguls" | "chutes" | "powder" | "alpenglow" | "blizzard";
 
-export type CameraMode = "big_line" | "chase" | "wide" | "pov";
+export type CameraMode = "auto" | "big_line" | "chase" | "wide" | "pov";
 
 export type Difficulty = "easy" | "mid" | "pro";
 
@@ -143,6 +143,7 @@ export interface ControlInput {
   grabDown: boolean;
   snowballTriggerCount: number;
   jumpTriggerCount: number;
+  porcupineTriggerCount: number;
 }
 
 export interface RockObstacle {
@@ -226,6 +227,50 @@ export interface ParkRail {
   style: "tube" | "box" | "rainbow" | "log";
   color: string;
   grinded: boolean;
+  /** Optional rail-to-rail transfer line metadata */
+  transferGroupId?: number;
+  transferStage?: number;
+  /** Optional creek canyon bridge flag */
+  isCreekLog?: boolean;
+}
+
+export interface CreekCanyon {
+  id: number;
+  zCenter: number;
+  widthZ: number;
+  depthM: number;
+  logX: number;
+  logWidth: number;
+  railId: number;
+  waterColor: string;
+}
+
+export interface LiftJerryAgent {
+  id: number;
+  chairIndex: number;
+  x: number;
+  y: number;
+  z: number;
+  suitColor: string;
+  accentColor: string;
+  state: "riding" | "falling" | "fallen";
+  vx: number;
+  vy: number;
+  vz: number;
+  tumbleRad: number;
+  fallTimer: number;
+}
+
+export interface PorcupineSnowmobileState {
+  active: boolean;
+  phase: "idle" | "approaching" | "driving" | "departing";
+  x: number;
+  y: number;
+  z: number;
+  headingRad: number;
+  timer: number;
+  duration: number;
+  treadPhase: number;
 }
 
 export type JerryArchetype = "pizza_weaver" | "sideslip_scraper" | "trail_stopper";
@@ -266,8 +311,10 @@ export interface BearAgent {
   homeX: number;
   homeZ: number;
   patrolDir: 1 | -1;
-  state: "patrol" | "alert" | "charge" | "carry_jerry" | "stunned";
+  state: "patrol" | "alert" | "charge" | "carry_jerry" | "stunned" | "frozen" | "disappeared" | "ridden";
   stateTimer: number;
+  freezeTimer: number;
+  riddenTimer: number;
   stridePhase: number;
   furColor: string;
   scale: number;
@@ -284,8 +331,9 @@ export interface MooseAgent {
   headingRad: number;
   homeX: number;
   homeZ: number;
-  state: "graze" | "block" | "stunned";
+  state: "graze" | "block" | "stunned" | "ridden";
   stateTimer: number;
+  riddenTimer: number;
   stridePhase: number;
   scale: number;
   dodged: boolean;
@@ -404,7 +452,7 @@ export interface SnowSimState {
   lastLaunchQuality: "none" | "perfect" | "clean" | "skewed" | "knuckled";
   sweetSpotsLanded: number;
 
-  // Park Rail Grinding
+  // Park Rail Grinding & Rail-to-Rail Transitions
   onRail: boolean;
   activeRailId: number;
   railTweakYaw: number; // 0 = 50-50, ±1.4 = boardslide/lipslide
@@ -412,6 +460,21 @@ export interface SnowSimState {
   railGrindPts: number;
   railCooldown: number;
   railVx: number;
+  lastRailId: number;
+  lastRailExitTimer: number;
+  railTransferCombo: number;
+
+  // Riding Bears / Moose & Porcupine Snowmobile Rescue
+  ridingAnimalKind: "none" | "bear" | "moose";
+  ridingAnimalId: number;
+  ridingAnimalTimer: number;
+  porcupineCharges: number;
+  porcupineNextMilestonePts: number;
+  porcupineRescue: PorcupineSnowmobileState;
+
+  // Shared deterministic chairlift phase (synced with SkiLiftSystem & Arcade Lift Jerrys)
+  liftPhase: number;
+  cliffCamHoldTimer: number;
 
   // Lift unload / load sequence
   liftProgress: number; // 0..1 during lift_unload or lift_load
@@ -496,6 +559,12 @@ export interface SnowSimState {
   jerrysDodged: number;
   treesThreaded: number;
   bearsEvaded: number;
+  bearsFrozen: number;
+  jerrysRescued: number;
+  animalsRidden: number;
+  liftJerrysKnocked: number;
+  railTransfers: number;
+  creekLogsGrinded: number;
   airsLanded: number;
   sprayIntensity: number;
 
@@ -510,6 +579,7 @@ export interface SnowSimState {
   lastSpaceReleaseCount: number;
   lastSnowballTriggerCount: number;
   lastJumpTriggerCount: number;
+  lastPorcupineTriggerCount: number;
 
   // Completed run handshake
   lastCompletedRunId: number;

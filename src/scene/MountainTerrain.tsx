@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
   BufferGeometry,
+  CanvasTexture,
   Color,
   Float32BufferAttribute,
   InstancedMesh,
   Matrix4,
   Quaternion,
+  RepeatWrapping,
   Vector3,
 } from "three/webgpu";
 import type { GraphicsQuality, MountainConfig, SnowSimState } from "../sim/types";
@@ -32,6 +34,57 @@ interface MountainTerrainProps {
 const SNOWFLAKE_COUNT_HIGH = 360;
 const SNOWFLAKE_COUNT_LOW = 120;
 
+/**
+ * Procedural sparkling alpine creek water texture with flowing turquoise ripples & white rapids foam.
+ */
+function createCreekWaterTexture(): CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d")!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0, "#0e7490");
+  grad.addColorStop(0.22, "#06b6d4");
+  grad.addColorStop(0.5, "#22d3ee");
+  grad.addColorStop(0.78, "#06b6d4");
+  grad.addColorStop(1, "#0e7490");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 128);
+
+  // Flowing cyan-white current ribbons
+  ctx.strokeStyle = "rgba(186, 245, 255, 0.55)";
+  ctx.lineWidth = 4;
+  for (let row = 0; row < 6; row++) {
+    const y0 = 16 + row * 19;
+    ctx.beginPath();
+    ctx.moveTo(0, y0);
+    ctx.bezierCurveTo(64, y0 - 7, 192, y0 + 7, 256, y0);
+    ctx.stroke();
+  }
+
+  // Sparkling whitewater foam streaks & river glints
+  ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+  for (let i = 0; i < 24; i++) {
+    const sx = ((i * 53) % 240) + 4;
+    const sy = 14 + ((i * 37) % 100);
+    const sw = 12 + (i % 4) * 7;
+    ctx.fillRect(sx, sy, sw, 2.5);
+  }
+
+  // Frothy whitewater edges along both banks
+  ctx.fillStyle = "rgba(240, 253, 255, 0.72)";
+  ctx.fillRect(0, 0, 256, 8);
+  ctx.fillRect(0, 120, 256, 8);
+
+  const tex = new CanvasTexture(canvas);
+  tex.wrapS = RepeatWrapping;
+  tex.wrapT = RepeatWrapping;
+  tex.repeat.set(9, 1);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function MountainTerrain({
   config,
   world,
@@ -45,8 +98,19 @@ export function MountainTerrain({
     setActiveTerrainShape(world.terrainShape);
     const hasMoguls = (config.mogulIntensity ?? 0) > 0.15;
     const hasCliffs = world.cliffBands.length > 0;
+    const creeks = world.creeks ?? [];
+    const hasCreeks = creeks.length > 0;
     const segX = graphicsQuality === "high" ? (hasMoguls || hasCliffs ? 116 : 96) : hasMoguls || hasCliffs ? 82 : 64;
-    const segZ = graphicsQuality === "high" ? (hasCliffs ? 380 : hasMoguls ? 360 : 260) : hasCliffs || hasMoguls ? 250 : 170;
+    const segZ =
+      graphicsQuality === "high"
+        ? hasCliffs || hasCreeks
+          ? 380
+          : hasMoguls
+            ? 360
+            : 260
+        : hasCliffs || hasMoguls || hasCreeks
+          ? 250
+          : 170;
     const minX = -112;
     const maxX = 112;
     const maxZ = 50;
@@ -64,6 +128,8 @@ export function MountainTerrain({
     const cliffRockCol = new Color("#47423e");
     const cliffGraniteCol = new Color("#59626e");
     const rockCol = new Color("#556475");
+    const creekBankCol = new Color("#475569");
+    const creekBedCol = new Color("#1e4e5f");
     const liftLaneCol = new Color("#bae6fd");
     const tmp = new Color();
 
@@ -152,6 +218,19 @@ export function MountainTerrain({
           tmp.lerp(new Color("#ffffff"), sample.kickerSlopeBoost * 0.45);
         }
 
+        // Exposed rocky canyon walls & wet riverbed tint along Creek Canyons!
+        if (hasCreeks && Math.abs(x) < 58) {
+          for (let ci = 0; ci < creeks.length; ci++) {
+            const cr = creeks[ci];
+            const dzCreek = Math.abs(z - cr.zCenter);
+            const bankSpan = cr.widthZ * 0.62;
+            if (dzCreek < bankSpan) {
+              const tCreek = 1 - dzCreek / bankSpan;
+              tmp.lerp(tCreek > 0.55 ? creekBedCol : creekBankCol, Math.min(0.88, tCreek * 0.95));
+            }
+          }
+        }
+
         colors[ptr * 3] = tmp.r;
         colors[ptr * 3 + 1] = tmp.g;
         colors[ptr * 3 + 2] = tmp.b;
@@ -177,11 +256,179 @@ export function MountainTerrain({
     geo.setIndex(indices);
     geo.computeVertexNormals();
     return geo;
-  }, [config, world.seed, world.kickers, world.cliffBands, graphicsQuality, preset.sky.snowTint, preset.sky.shadowTint]);
+  }, [config, world.seed, world.kickers, world.cliffBands, world.creeks, graphicsQuality, preset.sky.snowTint, preset.sky.shadowTint]);
 
   useEffect(() => {
     return () => terrainGeo.dispose();
   }, [terrainGeo]);
+
+  // ── 1B. Sparkling Translucent Creek Water Ribbons & Rocky Riverbanks ──
+  const creekWaterTex = useMemo(() => createCreekWaterTexture(), []);
+  useEffect(() => {
+    return () => creekWaterTex.dispose();
+  }, [creekWaterTex]);
+
+  const creekRibbons = useMemo(() => {
+    const creeks = world.creeks ?? [];
+    if (creeks.length === 0) return [];
+    setActiveTerrainShape(world.terrainShape);
+    const segX = graphicsQuality === "high" ? 36 : 20;
+    const segZ = 4;
+
+    return creeks.map((creek) => {
+      const halfW = Math.max(1.85, creek.widthZ * 0.42);
+      const minX = -54;
+      const maxX = 54;
+      const vertCount = (segX + 1) * (segZ + 1);
+      const positions = new Float32Array(vertCount * 3);
+      const uvs = new Float32Array(vertCount * 2);
+      const indices: number[] = [];
+
+      let ptr = 0;
+      for (let iz = 0; iz <= segZ; iz++) {
+        const v = iz / segZ;
+        const z = creek.zCenter + halfW - v * halfW * 2;
+        const edgeDip = iz === 0 || iz === segZ ? -0.14 : 0;
+        for (let ix = 0; ix <= segX; ix++) {
+          const u = ix / segX;
+          const x = minX + (maxX - minX) * u;
+          const bankUp = sampleMountainHeight(
+            x,
+            creek.zCenter + creek.widthZ * 0.65,
+            config,
+            world.kickers,
+            world.cliffBands,
+          );
+          const bankDn = sampleMountainHeight(
+            x,
+            creek.zCenter - creek.widthZ * 0.65,
+            config,
+            world.kickers,
+            world.cliffBands,
+          );
+          const bankY = (bankUp + bankDn) * 0.5;
+          const canyonY = sampleMountainHeight(x, z, config, world.kickers, world.cliffBands);
+          const waterY =
+            Math.min(bankY - 0.35, Math.max(canyonY + 0.32, bankY - creek.depthM + 0.65)) +
+            edgeDip;
+
+          positions[ptr * 3] = x;
+          positions[ptr * 3 + 1] = waterY;
+          positions[ptr * 3 + 2] = z;
+          uvs[ptr * 2] = u;
+          uvs[ptr * 2 + 1] = v;
+          ptr++;
+        }
+      }
+
+      const row = segX + 1;
+      for (let iz = 0; iz < segZ; iz++) {
+        for (let ix = 0; ix < segX; ix++) {
+          const a = iz * row + ix;
+          const b = a + 1;
+          const c = (iz + 1) * row + ix;
+          const d = c + 1;
+          indices.push(a, b, c);
+          indices.push(b, d, c);
+        }
+      }
+
+      const geo = new BufferGeometry();
+      geo.setAttribute("position", new Float32BufferAttribute(positions, 3));
+      geo.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return {
+        id: creek.id,
+        color: creek.waterColor || "#22d3ee",
+        geo,
+      };
+    });
+  }, [config, world.creeks, world.kickers, world.cliffBands, world.terrainShape, graphicsQuality]);
+
+  useEffect(() => {
+    return () => {
+      creekRibbons.forEach((cr) => cr.geo.dispose());
+    };
+  }, [creekRibbons]);
+
+  const creekBankRocks = useMemo(() => {
+    const creeks = world.creeks ?? [];
+    if (creeks.length === 0) return [];
+    setActiveTerrainShape(world.terrainShape);
+    const stepX = graphicsQuality === "high" ? 2.9 : 4.4;
+    const rocks: {
+      x: number;
+      y: number;
+      z: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      rotY: number;
+      snowCap: boolean;
+    }[] = [];
+
+    for (const creek of creeks) {
+      const bankOffsetZ = creek.widthZ * 0.47;
+      for (const side of [-1, 1]) {
+        for (let x = -52; x <= 52; x += stepX) {
+          // Keep the fallen bridge log corridor open at both ends!
+          if (Math.abs(x - creek.logX) < Math.max(2.1, creek.logWidth * 0.5 + 1.4)) continue;
+          const hash = Math.abs(Math.sin(x * 1.97 + creek.id * 7.1 + side * 3.3));
+          const jx = x + (hash - 0.5) * 1.1;
+          const jz = creek.zCenter + side * (bankOffsetZ + (hash - 0.5) * 0.85);
+          const gy = sampleMountainHeight(jx, jz, config, world.kickers, world.cliffBands);
+          const sx = 0.72 + hash * 0.78;
+          const sy = 0.52 + hash * 0.58;
+          const sz = 0.68 + hash * 0.72;
+          rocks.push({
+            x: jx,
+            y: gy + sy * 0.28,
+            z: jz,
+            sx,
+            sy,
+            sz,
+            rotY: hash * Math.PI * 2,
+            snowCap: hash > 0.35,
+          });
+        }
+      }
+    }
+    return rocks;
+  }, [config, world.creeks, world.kickers, world.cliffBands, world.terrainShape, graphicsQuality]);
+
+  const bankRockRef = useRef<InstancedMesh>(null);
+  const bankSnowCapRef = useRef<InstancedMesh>(null);
+
+  useEffect(() => {
+    if (!bankRockRef.current || !bankSnowCapRef.current || creekBankRocks.length === 0) return;
+    const mat = new Matrix4();
+    const pos = new Vector3();
+    const quat = new Quaternion();
+    const scl = new Vector3();
+    const upAxis = new Vector3(0, 1, 0);
+
+    for (let i = 0; i < creekBankRocks.length; i++) {
+      const r = creekBankRocks[i];
+      quat.setFromAxisAngle(upAxis, r.rotY);
+      pos.set(r.x, r.y, r.z);
+      scl.set(r.sx, r.sy, r.sz);
+      mat.compose(pos, quat, scl);
+      bankRockRef.current.setMatrixAt(i, mat);
+
+      if (r.snowCap) {
+        pos.set(r.x, r.y + r.sy * 0.62, r.z);
+        scl.set(r.sx * 0.74, r.sy * 0.28, r.sz * 0.74);
+      } else {
+        pos.set(0, -500, 0);
+        scl.set(0, 0, 0);
+      }
+      mat.compose(pos, quat, scl);
+      bankSnowCapRef.current.setMatrixAt(i, mat);
+    }
+    bankRockRef.current.instanceMatrix.needsUpdate = true;
+    bankSnowCapRef.current.instanceMatrix.needsUpdate = true;
+  }, [creekBankRocks]);
 
   // ── 2. Instanced Snow-Laden Alpine Pine Forest (4 draw calls for 700+ trees!) ──
   const trunkRef = useRef<InstancedMesh>(null);
@@ -283,9 +530,12 @@ export function MountainTerrain({
   const dummyScale = useMemo(() => new Vector3(), []);
 
   useFrame(({ clock }, delta) => {
+    const dt = Math.min(delta, 0.06);
+    if (creekRibbons.length > 0) {
+      creekWaterTex.offset.x = (creekWaterTex.offset.x + dt * 0.32) % 1;
+    }
     const mesh = snowMeshRef.current;
     if (!mesh) return;
-    const dt = Math.min(delta, 0.06);
     const s = simStateRef.current;
     const intensity = preset.sky.snowFallIntensity;
     const activeCount = Math.round(snowCount * Math.max(0.18, intensity));
@@ -324,6 +574,46 @@ export function MountainTerrain({
           metalness={0.04}
         />
       </mesh>
+
+      {/* Sparkling Translucent Creek Canyon Water Ribbons */}
+      {creekRibbons.map((cr) => (
+        <mesh key={`creek-${cr.id}-${cr.geo.uuid}`} geometry={cr.geo}>
+          <meshStandardMaterial
+            map={creekWaterTex}
+            color={cr.color}
+            emissive="#0891b2"
+            emissiveIntensity={0.48}
+            roughness={0.14}
+            metalness={0.22}
+            transparent
+            opacity={0.86}
+          />
+        </mesh>
+      ))}
+
+      {/* Instanced Rocky Creek Riverbanks (2 draw calls for all creek boulders!) */}
+      {creekBankRocks.length > 0 && (
+        <>
+          <instancedMesh
+            key={`bank-rock-${creekBankRocks.length}`}
+            ref={bankRockRef}
+            args={[undefined, undefined, creekBankRocks.length]}
+            frustumCulled={false}
+          >
+            <dodecahedronGeometry args={[1, 0]} />
+            <meshStandardMaterial color="#4b5666" roughness={0.92} metalness={0.05} />
+          </instancedMesh>
+          <instancedMesh
+            key={`bank-snow-${creekBankRocks.length}`}
+            ref={bankSnowCapRef}
+            args={[undefined, undefined, creekBankRocks.length]}
+            frustumCulled={false}
+          >
+            <dodecahedronGeometry args={[1, 0]} />
+            <meshStandardMaterial color="#eef6ff" roughness={0.76} />
+          </instancedMesh>
+        </>
+      )}
 
       {/* Instanced Alpine Pine Trees (700+ snow-dusted evergreens!) */}
       <instancedMesh ref={trunkRef} args={[undefined, undefined, treeCount]} frustumCulled={false}>

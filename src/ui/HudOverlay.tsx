@@ -3,6 +3,7 @@ import type {
   BoardShapeConfig,
   BoardShapePresetId,
   BoardTailShape,
+  CameraMode,
   Difficulty,
   Discipline,
   GearConfig,
@@ -29,6 +30,8 @@ interface HudOverlayProps {
   setGear: React.Dispatch<React.SetStateAction<GearConfig>>;
   rideStyle: RideStyle;
   setRideStyle: React.Dispatch<React.SetStateAction<RideStyle>>;
+  cameraMode: CameraMode;
+  setCameraMode: React.Dispatch<React.SetStateAction<CameraMode>>;
   difficulty: Difficulty;
   setDifficulty: React.Dispatch<React.SetStateAction<Difficulty>>;
   graphicsQuality: GraphicsQuality;
@@ -38,6 +41,7 @@ interface HudOverlayProps {
   simCtxRef: React.MutableRefObject<SnowSimContext>;
   onResetToSummit: () => void;
   onLaunchSnowball: () => void;
+  onTriggerPorcupine: () => void;
   onOpenMenu: () => void;
   panelsOpen: boolean;
   setPanelsOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -91,6 +95,8 @@ export function HudOverlay({
   setGear,
   rideStyle,
   setRideStyle,
+  cameraMode,
+  setCameraMode,
   difficulty,
   setDifficulty,
   graphicsQuality,
@@ -100,6 +106,7 @@ export function HudOverlay({
   simCtxRef,
   onResetToSummit,
   onLaunchSnowball,
+  onTriggerPorcupine,
   onOpenMenu,
   panelsOpen,
   setPanelsOpen,
@@ -134,7 +141,18 @@ export function HudOverlay({
   let leftFillClass = "fill-cyan";
   let leftRightText = `${Math.round(hudState.speedKmh)} km/h`;
 
-  if (hudState.onRail) {
+  if (hudState.porcupineRescue?.active) {
+    leftLabel = "🛷 SNOWMOBILE BOOST";
+    const dur = Math.max(0.1, hudState.porcupineRescue.duration || 6);
+    leftPct = Math.max(0, Math.min(100, (hudState.porcupineRescue.timer / dur) * 100));
+    leftFillClass = "fill-gold";
+    leftRightText = `${Math.round(hudState.speedKmh)} km/h`;
+  } else if (hudState.ridingAnimalKind === "bear" || hudState.ridingAnimalKind === "moose") {
+    leftLabel = hudState.ridingAnimalKind === "moose" ? "🫎 RIDING MOOSE!" : "🐻 RIDING BEAR!";
+    leftPct = Math.max(0, Math.min(100, ((hudState.ridingAnimalTimer ?? 0) / 5) * 100));
+    leftFillClass = "fill-gold";
+    leftRightText = `${(hudState.ridingAnimalTimer ?? 0).toFixed(1)}s`;
+  } else if (hudState.onRail) {
     leftLabel = "🛹 RAIL SLIDE";
     leftPct = Math.min(100, (hudState.railGrindPts / 700) * 100);
     leftFillClass = "fill-gold";
@@ -207,6 +225,15 @@ export function HudOverlay({
           : "";
 
   const immunityActive = hudState.immunityTimer > 0;
+  const rescue = hudState.porcupineRescue;
+  const rescueActive = Boolean(rescue?.active);
+  const rescueCharges = hudState.porcupineCharges ?? 0;
+  const rescueNextMilestone = Math.max(500, hudState.porcupineNextMilestonePts || 2500);
+  const rescueProgressPct = rescueActive
+    ? Math.max(0, Math.min(100, ((rescue?.timer ?? 0) / Math.max(0.1, rescue?.duration || 6)) * 100))
+    : rescueCharges > 0
+      ? 100
+      : Math.max(0, Math.min(100, (hudState.runScore / rescueNextMilestone) * 100));
 
   return (
     <div className="hud-root">
@@ -254,6 +281,28 @@ export function HudOverlay({
                 onClick={() => setRideStyle(st.id)}
               >
                 {st.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="seg-group" role="group" aria-label="Camera mode">
+            {(
+              [
+                { id: "auto", label: "Auto", tip: "Auto: Chase view, switches to Big Line off cliffs! (C)" },
+                { id: "big_line", label: "Big Line", tip: "Big Line: Wide front-of-face cinema view (C)" },
+                { id: "chase", label: "Chase", tip: "Chase: Behind-rider downhill view (C)" },
+                { id: "wide", label: "Wide", tip: "Wide: High panoramic slope view (C)" },
+                { id: "pov", label: "POV", tip: "POV: First-person helmet cam (C)" },
+              ] as { id: CameraMode; label: string; tip: string }[]
+            ).map((cm) => (
+              <button
+                key={cm.id}
+                type="button"
+                title={cm.tip}
+                className={`seg-btn ${cameraMode === cm.id ? "active" : ""}`}
+                onClick={() => setCameraMode(cm.id)}
+              >
+                {cm.label}
               </button>
             ))}
           </div>
@@ -810,6 +859,59 @@ export function HudOverlay({
             </div>
           </div>
 
+          {/* Porcupine Rescue Snowmobile [P] Charge / Ready / Driving Strip */}
+          <div
+            className={`porcupine-strip ${
+              rescueActive ? "porcupine-driving" : rescueCharges > 0 ? "porcupine-ready" : ""
+            }`}
+          >
+            <div className="porcupine-strip-top">
+              <span className="porcupine-label">
+                {rescueActive
+                  ? rescue?.phase === "approaching"
+                    ? "🦔 RESCUE SNOWMOBILE INCOMING!"
+                    : rescue?.phase === "departing"
+                      ? "🦔 PORCUPINES DEPARTING!"
+                      : "🛷 DRIVING SNOWMOBILE"
+                  : rescueCharges > 0
+                    ? `🦔 PORCUPINE RESCUE READY${rescueCharges > 1 ? ` ×${rescueCharges}` : ""}`
+                    : "🦔 Porcupine Rescue [P]"}
+              </span>
+
+              <div className="porcupine-right">
+                {rescueActive ? (
+                  <span className="porcupine-timer">{(rescue?.timer ?? 0).toFixed(1)}s</span>
+                ) : rescueCharges > 0 ? (
+                  <button
+                    type="button"
+                    className="porcupine-ready-btn"
+                    onClick={onTriggerPorcupine}
+                    title="Call the Porcupine Rescue Snowmobile! (P)"
+                  >
+                    🦔 RESCUE READY [P]
+                  </button>
+                ) : (
+                  <span className="porcupine-pts">
+                    {Math.round(hudState.runScore).toLocaleString()} /{" "}
+                    {Math.round(rescueNextMilestone).toLocaleString()} pts
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="porcupine-track">
+              <div
+                className={`porcupine-fill ${
+                  rescueActive
+                    ? "porcupine-fill-driving"
+                    : rescueCharges > 0
+                      ? "porcupine-fill-ready"
+                      : "porcupine-fill-charge"
+                }`}
+                style={{ width: `${rescueProgressPct}%` }}
+              />
+            </div>
+          </div>
+
           {/* Single-Row Live Footer: Score, Compact Inline Mode Stats & Snowball Count */}
           <div className="hud-mini-footer">
             <div className="hud-mini-score">
@@ -843,14 +945,16 @@ export function HudOverlay({
             {rideStyle !== "park" && (
               <button
                 type="button"
-                className={`hud-snowball-chip ${immunityActive ? "shield-on" : ""}`}
+                className={`hud-snowball-chip ${
+                  immunityActive ? "shield-on" : hudState.snowballs <= 0 ? "snowballs-empty" : ""
+                }`}
                 disabled={!immunityActive && hudState.snowballs <= 0}
                 onClick={onLaunchSnowball}
-                title="Throw Snowball (F)"
+                title="Throw Snowball (F) — freeze bears, rescue Jerrys & knock lift Jerrys!"
               >
                 {immunityActive
                   ? `🛡️ ${hudState.immunityTimer.toFixed(1)}s`
-                  : `❄️ ${hudState.snowballs}`}
+                  : `❄️ ${hudState.snowballs} [F]`}
               </button>
             )}
           </div>

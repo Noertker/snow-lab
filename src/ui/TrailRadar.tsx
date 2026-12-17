@@ -68,6 +68,22 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
             ctx2d.strokeRect(toX(LIFT_X - 10.5), baseY - 5, 21 * scaleX, 10);
           }
 
+          // Creek Canyons & Fallen Log Bridges
+          for (const cr of world.creeks ?? []) {
+            const dz = s.z - cr.zCenter;
+            if (dz < -rangeBehind - 10 || dz > rangeAhead + 10) continue;
+            const cy = toY(cr.zCenter);
+            const ch = Math.max(4, cr.widthZ * scaleZ * 0.72);
+            ctx2d.fillStyle = "rgba(6, 182, 212, 0.55)";
+            ctx2d.fillRect(toX(-TRAIL_HALF_WIDTH), cy - ch * 0.5, TRAIL_HALF_WIDTH * 2 * scaleX, ch);
+            ctx2d.strokeStyle = "#78350f";
+            ctx2d.lineWidth = 3.5;
+            ctx2d.beginPath();
+            ctx2d.moveTo(toX(cr.logX), cy - ch * 0.9);
+            ctx2d.lineTo(toX(cr.logX), cy + ch * 0.9);
+            ctx2d.stroke();
+          }
+
           // Big-Mountain Cliff Bands (dark rock ledge across slope + cyan Couloir gap + amber Cornice Drop Lip!)
           for (const cb of world.cliffBands) {
             const dz = s.z - cb.z;
@@ -226,6 +242,7 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
 
           // Bears
           for (const b of world.bears) {
+            if (b.state === "disappeared") continue;
             const dz = s.z - b.z;
             if (dz < -rangeBehind || dz > rangeAhead) continue;
             const bx = toX(b.x);
@@ -237,7 +254,14 @@ export function TrailRadar({ simStateRef, simCtxRef }: TrailRadarProps) {
               ctx2d.arc(bx, by, 7.5, 0, Math.PI * 2);
               ctx2d.stroke();
             }
-            ctx2d.fillStyle = b.state === "stunned" ? "#64748b" : "#e11d48";
+            ctx2d.fillStyle =
+              b.state === "frozen"
+                ? "#38bdf8"
+                : b.state === "ridden"
+                  ? "#f59e0b"
+                  : b.state === "stunned"
+                    ? "#64748b"
+                    : "#e11d48";
             ctx2d.beginPath();
             ctx2d.moveTo(bx, by - 4.5);
             ctx2d.lineTo(bx + 4.2, by + 3.5);

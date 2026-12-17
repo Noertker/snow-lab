@@ -26,9 +26,11 @@ import {
   TRAIL_HALF_WIDTH,
   type MountainWorld,
   getTrailCenterX,
+  getUphillChairWorldPos,
   sampleMountain,
   sampleMountainHeight,
   sampleRailSurfaceY,
+  setActiveCreeks,
   setActiveTerrainShape,
 } from "./mountainField";
 
@@ -528,6 +530,11 @@ export function sampleReplayStateInto(
   s.wipeoutTimer = 0;
   s.bumpChatter = 0;
   s.overSpeedChatter = 0;
+  s.ridingAnimalKind = "none";
+  s.ridingAnimalId = -1;
+  s.ridingAnimalTimer = 0;
+  s.porcupineRescue.active = false;
+  s.porcupineRescue.phase = "idle";
 }
 
 /**
@@ -539,6 +546,8 @@ export function applyReplayEntitiesAtTime(
   config: MountainConfig,
   t: number,
 ): void {
+  setActiveTerrainShape(ctx.world.terrainShape);
+  setActiveCreeks(ctx.world.creeks);
   // 1) Reconstruct flying snowballs & their impact frost bursts
   ctx.projectiles.length = 0;
   ctx.bursts.length = 0;
@@ -617,6 +626,8 @@ export function createInitialSnowState(
   bestScore = 0,
   rideStyle: RideStyle = "big_mtn",
 ): SnowSimState {
+  setActiveTerrainShape(world.terrainShape);
+  setActiveCreeks(world.creeks);
   const startX = LIFT_X;
   const startZ = SUMMIT_LIFT_Z - 4;
   const startY = sampleMountainHeight(startX, startZ, config, world.kickers, world.cliffBands);
@@ -667,6 +678,29 @@ export function createInitialSnowState(
     railGrindPts: 0,
     railCooldown: 0,
     railVx: 0,
+    lastRailId: -1,
+    lastRailExitTimer: 0,
+    railTransferCombo: 0,
+
+    ridingAnimalKind: "none",
+    ridingAnimalId: -1,
+    ridingAnimalTimer: 0,
+    porcupineCharges: 0,
+    porcupineNextMilestonePts: rideStyle === "arcade" ? 2500 : 4000,
+    porcupineRescue: {
+      active: false,
+      phase: "idle",
+      x: 0,
+      y: 0,
+      z: 0,
+      headingRad: 0,
+      timer: 0,
+      duration: 13,
+      treadPhase: 0,
+    },
+
+    liftPhase: 0,
+    cliffCamHoldTimer: 0,
 
     liftProgress: 0,
     liftChairIndex: 0,
@@ -741,6 +775,12 @@ export function createInitialSnowState(
     jerrysDodged: 0,
     treesThreaded: 0,
     bearsEvaded: 0,
+    bearsFrozen: 0,
+    jerrysRescued: 0,
+    animalsRidden: 0,
+    liftJerrysKnocked: 0,
+    railTransfers: 0,
+    creekLogsGrinded: 0,
     airsLanded: 0,
     sprayIntensity: 0,
 
@@ -756,6 +796,7 @@ export function createInitialSnowState(
     lastSpaceReleaseCount: 0,
     lastSnowballTriggerCount: 0,
     lastJumpTriggerCount: 0,
+    lastPorcupineTriggerCount: 0,
 
     lastCompletedRunId: 0,
     lastCompletedRun: null,
@@ -794,6 +835,176 @@ function awardPoints(s: SnowSimState, pts: number, chargeSnowball = true) {
       if (s.snowballs < s.maxSnowballs) {
         s.snowballs += 1;
         setBanner(s, `❄️ +1 SNOWBALL EARNED! (${s.snowballs} READY)`, "power", 1.7);
+      }
+    }
+  }
+  if (s.phase === "riding") {
+    while (s.runScore >= s.porcupineNextMilestonePts) {
+      s.porcupineCharges += 1;
+      s.porcupineNextMilestonePts += s.rideStyle === "arcade" ? 3000 : 4500;
+      setBanner(s, "🦔 PORCUPINE SNOWMOBILE READY! Press [P]!", "power", 2.0);
+    }
+  }
+}
+
+function dismountRiddenAnimal(
+  s: SnowSimState,
+  ctx: SnowSimContext,
+  popJump: boolean,
+  config: MountainConfig,
+) {
+  if (s.ridingAnimalKind === "bear") {
+    const bear = ctx.world.bears.find((b) => b.id === s.ridingAnimalId);
+    if (bear) {
+      bear.state = "stunned";
+      bear.stateTimer = 2.0;
+      bear.riddenTimer = 0;
+    }
+  } else if (s.ridingAnimalKind === "moose") {
+    const moose = ctx.world.moose.find((m) => m.id === s.ridingAnimalId);
+    if (moose) {
+      moose.state = "stunned";
+      moose.stateTimer = 2.0;
+      moose.riddenTimer = 0;
+    }
+  }
+
+  s.ridingAnimalKind = "none";
+  s.ridingAnimalId = -1;
+  s.ridingAnimalTimer = 0;
+  s.immunityTimer = Math.max(s.immunityTimer, 1.35);
+  s.immunityDuration = Math.max(s.immunityDuration, 1.35);
+
+  const groundY = sampleMountainHeight(s.x, s.z, config, ctx.world.kickers, ctx.world.cliffBands);
+  s.y = groundY;
+  if (popJump) {
+    s.airVy = 7.8;
+    s.airHeightM = 1.25;
+    s.airPeakHeightM = 1.25;
+    s.airLaunchY = groundY + 1.25;
+    s.wasAirborne = true;
+    s.inCliffDrop = false;
+    s.activeLaunchKickerId = -1;
+    s.airSpinRad = 0;
+    s.airSpinTotalRad = 0;
+    s.airPitchTweak = 0;
+    s.airCooldown = 0.35;
+    s.crouchCharge = 0;
+    spawnBurst(ctx, s.x, groundY + 1.0, s.z, "#facc15", 1.35);
+    setBanner(s, "🚀 DISMOUNT POP! ←/→ SPIN · ↑/↓ FLIP!", "boost", 1.45);
+  } else {
+    s.airVy = 2.6;
+    s.airHeightM = 0.55;
+    s.airPeakHeightM = 0.55;
+    s.airLaunchY = groundY + 0.55;
+    s.wasAirborne = true;
+    s.inCliffDrop = false;
+    s.activeLaunchKickerId = -1;
+    s.airCooldown = 0.35;
+    spawnBurst(ctx, s.x, groundY + 0.6, s.z, "#e0f2fe", 1.0);
+  }
+}
+
+function triggerPorcupineRescue(
+  s: SnowSimState,
+  ctx: SnowSimContext,
+  config: MountainConfig,
+  autoSaved = false,
+) {
+  if (s.porcupineCharges <= 0 || s.porcupineRescue.active) return;
+  s.porcupineCharges -= 1;
+
+  if (s.ridingAnimalKind !== "none") {
+    dismountRiddenAnimal(s, ctx, false, config);
+  }
+  s.onRail = false;
+  s.activeRailId = -1;
+
+  const spawnX = clamp(s.x + 14, -TRAIL_HALF_WIDTH + 2, TRAIL_HALF_WIDTH - 2);
+  const spawnZ = s.z + 5;
+  const spawnY = sampleMountainHeight(spawnX, spawnZ, config, ctx.world.kickers, ctx.world.cliffBands);
+  s.porcupineRescue = {
+    active: true,
+    phase: "approaching",
+    x: spawnX,
+    y: spawnY,
+    z: spawnZ,
+    headingRad: Math.atan2(s.x - spawnX, -(s.z - spawnZ)),
+    timer: 0.55,
+    duration: 13.0,
+    treadPhase: 0,
+  };
+  s.immunityTimer = Math.max(s.immunityTimer, 1.5);
+  s.immunityDuration = Math.max(s.immunityDuration, 1.5);
+  spawnBurst(ctx, spawnX, spawnY + 0.9, spawnZ, "#fde047", 1.4);
+  setBanner(
+    s,
+    autoSaved
+      ? "🦔 PORCUPINE RESCUE! SAVED FROM THE BEAR! HOP ON!"
+      : "🦔 PORCUPINES INCOMING! HOP ON!",
+    "power",
+    2.1,
+  );
+}
+
+function resolveWildlifeObstacleCollision(
+  entity: { x: number; z: number; vx?: number; vz?: number },
+  radius: number,
+  world: MountainWorld,
+): void {
+  // 1. Solid Granite Rocks — push out along minimum penetration axis & deflect velocity
+  for (let i = 0; i < world.rocks.length; i++) {
+    const rk = world.rocks[i];
+    const padX = rk.rx + radius;
+    const padZ = rk.rz + radius;
+    const dx = entity.x - rk.x;
+    if (Math.abs(dx) >= padX) continue;
+    const dz = entity.z - rk.z;
+    if (Math.abs(dz) >= padZ) continue;
+
+    const penX = padX - Math.abs(dx);
+    const penZ = padZ - Math.abs(dz);
+    if (penX <= penZ) {
+      const dirX = dx >= 0 ? 1 : -1;
+      entity.x = rk.x + dirX * (padX + 0.05);
+      if (entity.vx !== undefined && entity.vx * dirX < 0) {
+        entity.vx = dirX * Math.abs(entity.vx) * 0.65;
+      }
+    } else {
+      const dirZ = dz >= 0 ? 1 : -1;
+      entity.z = rk.z + dirZ * (padZ + 0.05);
+      if (entity.vz !== undefined && entity.vz * dirZ < 0) {
+        entity.vz = dirZ * Math.abs(entity.vz) * 0.65;
+      }
+    }
+  }
+
+  // 2. Park Rails & Fallen Logs — push cleanly sideways off the rail!
+  for (let i = 0; i < world.rails.length; i++) {
+    const r = world.rails[i];
+    if (entity.z <= r.zStart + 0.8 && entity.z >= r.zEnd - 0.8) {
+      const dx = entity.x - r.x;
+      const minSep = 1.15 + radius;
+      if (Math.abs(dx) < minSep) {
+        const dirX = dx >= 0 ? 1 : -1;
+        entity.x = r.x + dirX * (minSep + 0.04);
+        if (entity.vx !== undefined && entity.vx * dirX < 0) {
+          entity.vx = dirX * Math.abs(entity.vx) * 0.6;
+        }
+      }
+    }
+  }
+
+  // 3. Keep wildlife clear of deep creek canyon water!
+  for (let i = 0; i < world.creeks.length; i++) {
+    const c = world.creeks[i];
+    const dz = entity.z - c.zCenter;
+    const safeHalfZ = c.widthZ * 0.48 + radius * 0.4;
+    if (Math.abs(dz) < safeHalfZ) {
+      const dirZ = dz >= 0 ? 1 : -1;
+      entity.z = c.zCenter + dirZ * (safeHalfZ + 0.06);
+      if (entity.vz !== undefined && entity.vz * dirZ < 0) {
+        entity.vz = dirZ * Math.abs(entity.vz) * 0.5;
       }
     }
   }
@@ -876,9 +1087,10 @@ function launchSnowball(s: SnowSimState, ctx: SnowSimContext, config: MountainCo
   let targetX: number | null = null;
   let targetY: number | null = null;
   let targetZ: number | null = null;
+  let targetIsLiftJerry = false;
 
   for (const j of ctx.world.jerrys) {
-    if (j.bonked) continue;
+    if (j.bonked || j.grabbedByBearId >= 0) continue;
     const dx = j.x - s.x;
     const dz = j.z - s.z;
     const dist = Math.hypot(dx, dz);
@@ -890,26 +1102,29 @@ function launchSnowball(s: SnowSimState, ctx: SnowSimContext, config: MountainCo
       targetX = j.x + j.vx * tFlight * 0.75;
       targetY = j.y + 1.1;
       targetZ = j.z + j.vz * tFlight * 0.75;
+      targetIsLiftJerry = false;
     }
   }
   for (const b of ctx.world.bears) {
-    if (b.state === "stunned") continue;
+    if (b.state === "frozen" || b.state === "disappeared" || b.state === "ridden") continue;
     const dx = b.x - s.x;
     const dz = b.z - s.z;
     const dist = Math.hypot(dx, dz);
     if (dist < 1.2 || dist > bestDist) continue;
     const dot = (dx * fwdX + dz * fwdZ) / dist;
-    if (dot > 0.8) {
+    const minDot = b.grabbedJerryId >= 0 ? 0.72 : 0.8;
+    if (dot > minDot) {
       bestDist = dist;
       const tFlight = dist / launchSpeed;
       targetX = b.x + b.vx * tFlight * 0.65;
       targetY = b.y + 1.2;
       targetZ = b.z + b.vz * tFlight * 0.65;
+      targetIsLiftJerry = false;
     }
   }
 
   for (const m of ctx.world.moose) {
-    if (m.state === "stunned") continue;
+    if (m.state === "stunned" || m.state === "ridden") continue;
     const dx = m.x - s.x;
     const dz = m.z - s.z;
     const dist = Math.hypot(dx, dz);
@@ -921,16 +1136,43 @@ function launchSnowball(s: SnowSimState, ctx: SnowSimContext, config: MountainCo
       targetX = m.x + m.vx * tFlight * 0.6;
       targetY = m.y + 1.5;
       targetZ = m.z + m.vz * tFlight * 0.6;
+      targetIsLiftJerry = false;
+    }
+  }
+
+  // Helpful upward aim-assist for Arcade Chairlift Jerrys within 34m!
+  if (s.rideStyle === "arcade" && ctx.world.liftJerrys.length > 0) {
+    let bestLiftDist = targetX === null ? 34 : Math.min(34, bestDist);
+    const chairUphillSpeedZ = (SUMMIT_LIFT_Z - BASE_LIFT_Z) * 0.0085;
+    for (const lj of ctx.world.liftJerrys) {
+      if (lj.state !== "riding") continue;
+      const dx = lj.x - s.x;
+      const dz = lj.z - s.z;
+      const horizDist = Math.hypot(dx, dz);
+      if (horizDist < 1.5 || horizDist > bestLiftDist) continue;
+      const dot = (dx * fwdX + dz * fwdZ) / horizDist;
+      if (dot > 0.36) {
+        bestLiftDist = horizDist;
+        const d3Approx = Math.hypot(dx, lj.y + 0.85 - (s.y + s.airHeightM + 1.35), dz);
+        const tFlight = d3Approx / launchSpeed;
+        targetX = lj.x;
+        targetY = lj.y + 0.85;
+        targetZ = lj.z + chairUphillSpeedZ * tFlight * 0.85;
+        targetIsLiftJerry = true;
+      }
     }
   }
 
   if (targetX !== null && targetY !== null && targetZ !== null) {
     const dx = targetX - s.x;
-    const dy = targetY - (s.y + 1.35);
+    const dy = targetY - (s.y + s.airHeightM + 1.35);
     const dz = targetZ - s.z;
     const d3 = Math.max(0.01, Math.hypot(dx, dy, dz));
+    const tFlight = d3 / launchSpeed;
     vx = (dx / d3) * launchSpeed;
-    vy = (dy / d3) * launchSpeed + 1.8;
+    vy = targetIsLiftJerry
+      ? dy / Math.max(0.08, tFlight) + 0.5 * (GRAVITY * 0.42) * tFlight
+      : (dy / d3) * launchSpeed + 1.8;
     vz = (dz / d3) * launchSpeed;
   }
 
@@ -1073,6 +1315,7 @@ export function stepSnowPhysics(
   s.discipline = gear.discipline;
   s.rideStyle = rideStyle;
   setActiveTerrainShape(ctx.world.terrainShape);
+  setActiveCreeks(ctx.world.creeks);
   const styleP = RIDE_STYLE_PARAMS[rideStyle];
   const handling = computeGearHandling(gear);
 
@@ -1081,10 +1324,12 @@ export function stepSnowPhysics(
   const spaceReleased = input.spaceReleaseCount > s.lastSpaceReleaseCount;
   const snowballTriggered = input.snowballTriggerCount > s.lastSnowballTriggerCount;
   const jumpTriggered = input.jumpTriggerCount > s.lastJumpTriggerCount;
+  const porcupineTriggered = input.porcupineTriggerCount > s.lastPorcupineTriggerCount;
   s.lastSpacePressCount = input.spacePressCount;
   s.lastSpaceReleaseCount = input.spaceReleaseCount;
   s.lastSnowballTriggerCount = input.snowballTriggerCount;
   s.lastJumpTriggerCount = input.jumpTriggerCount;
+  s.lastPorcupineTriggerCount = input.porcupineTriggerCount;
 
   // Tick timers
   if (s.bannerTimer > 0) s.bannerTimer = Math.max(0, s.bannerTimer - dt);
@@ -1097,6 +1342,8 @@ export function stepSnowPhysics(
   if (s.throwAnimTimer > 0) s.throwAnimTimer = Math.max(0, s.throwAnimTimer - dt);
   if (s.airCooldown > 0) s.airCooldown = Math.max(0, s.airCooldown - dt);
   if (s.railCooldown > 0) s.railCooldown = Math.max(0, s.railCooldown - dt);
+  if (s.lastRailExitTimer > 0) s.lastRailExitTimer = Math.max(0, s.lastRailExitTimer - dt);
+  if (s.lastRailExitTimer <= 0 && !s.onRail) s.railTransferCombo = 0;
   if (s.lipPopBufferSec > 0) s.lipPopBufferSec = Math.max(0, s.lipPopBufferSec - dt);
   if (s.chuteExitCheckTimer > 0) s.chuteExitCheckTimer = Math.max(0, s.chuteExitCheckTimer - dt);
   if (s.flowDecayTimer > 0) {
@@ -1214,6 +1461,7 @@ export function stepSnowPhysics(
 
   // ── 3. WIPEOUT RECOVERY PHASE ───────────────────────────────────────────
   if (s.phase === "wipeout") {
+    s.liftPhase = (s.liftPhase + dt * 0.0085) % 1;
     s.onRail = false;
     s.activeRailId = -1;
     s.activeGrab = "none";
@@ -1248,6 +1496,7 @@ export function stepSnowPhysics(
   }
 
   // ── 4. ACTIVE RIDING PHYSICS ────────────────────────────────────────────
+  s.liftPhase = (s.liftPhase + dt * 0.0085) % 1;
   const terrain = sampleMountain(s.x, s.z, config, ctx.world.kickers, ctx.world.cliffBands);
   const prevRiderWorldY = s.y + s.airHeightM;
   const isSki = gear.discipline === "ski";
@@ -1261,6 +1510,270 @@ export function stepSnowPhysics(
     launchSnowball(s, ctx, config);
   }
 
+  // Manual Porcupine Snowmobile Rescue Trigger ([P])
+  if (porcupineTriggered && s.porcupineCharges > 0 && !s.porcupineRescue.active) {
+    triggerPorcupineRescue(s, ctx, config, false);
+  }
+
+  // Update approaching / departing Porcupine Snowmobile phases
+  if (s.porcupineRescue.active && s.porcupineRescue.phase === "approaching") {
+    const pr = s.porcupineRescue;
+    pr.timer = Math.max(0, pr.timer - dt);
+    pr.treadPhase += dt * 18;
+    pr.x += (s.x - pr.x) * expDamp(14, dt);
+    pr.z += (s.z - pr.z) * expDamp(14, dt);
+    pr.y = sampleMountainHeight(pr.x, pr.z, config, ctx.world.kickers, ctx.world.cliffBands);
+    pr.headingRad = Math.atan2(s.x - pr.x, -(s.z - pr.z));
+    s.immunityTimer = Math.max(s.immunityTimer, 0.5);
+
+    // Scare away all bears within 16m!
+    for (const b of ctx.world.bears) {
+      if (b.state === "frozen" || b.state === "disappeared" || b.state === "ridden") continue;
+      if (Math.hypot(b.x - s.x, b.z - s.z) < 16 || Math.hypot(b.x - pr.x, b.z - pr.z) < 16) {
+        b.state = "stunned";
+        b.stateTimer = Math.max(b.stateTimer, 3.5);
+      }
+    }
+
+    if (pr.timer <= 0) {
+      pr.phase = "driving";
+      pr.timer = pr.duration;
+      pr.x = s.x;
+      pr.y = s.y;
+      pr.z = s.z;
+      pr.headingRad = s.headingRad;
+      s.airHeightM = 0;
+      s.airVy = 0;
+      s.wasAirborne = false;
+      s.onRail = false;
+      s.activeRailId = -1;
+      s.isSwitch = false;
+      spawnBurst(ctx, s.x, s.y + 0.9, s.z, "#facc15", 1.5);
+      setBanner(
+        s,
+        "🛷 DRIVING PORCUPINE SNOWMOBILE! ←/→ Steer · ↑ Boost · SPACE Jump!",
+        "power",
+        2.4,
+      );
+    }
+  } else if (s.porcupineRescue.active && s.porcupineRescue.phase === "departing") {
+    const pr = s.porcupineRescue;
+    pr.timer = Math.max(0, pr.timer - dt);
+    pr.treadPhase += dt * 22;
+    pr.x += 18 * dt;
+    pr.z -= 12 * dt;
+    pr.headingRad = 0.95;
+    pr.y = sampleMountainHeight(pr.x, pr.z, config, ctx.world.kickers, ctx.world.cliffBands);
+    if (pr.timer <= 0) {
+      pr.active = false;
+      pr.phase = "idle";
+      pr.timer = 0;
+    }
+  }
+
+  // ── 4-SNOWMOBILE. DRIVING PORCUPINE SNOWMOBILE MODE ─────────────────────
+  if (s.porcupineRescue.active && s.porcupineRescue.phase === "driving") {
+    const pr = s.porcupineRescue;
+    pr.timer = Math.max(0, pr.timer - dt);
+    s.isSwitch = false;
+    s.speedCheckBlend = 0;
+    s.overSpeedChatter = 0;
+
+    // Full 360° steering + turbo throttle!
+    s.edgeLean += (steerInput - s.edgeLean) * expDamp(8.5, dt);
+    s.headingRad = wrapAngle(s.headingRad + s.edgeLean * 2.25 * dt);
+
+    const targetSpeed = input.up ? 36.0 : input.down ? 14.0 : 28.5;
+    s.speedMs += (targetSpeed - s.speedMs) * expDamp(4.2, dt);
+    s.speedMs = clamp(s.speedMs, 12.0, 36.0);
+    s.speedKmh = s.speedMs * 3.6;
+    if (s.speedKmh > s.maxSpeedKmh) s.maxSpeedKmh = s.speedKmh;
+
+    s.vx = Math.sin(s.headingRad) * s.speedMs;
+    s.vz = -Math.cos(s.headingRad) * s.speedMs;
+    s.x = clamp(s.x + s.vx * dt, -TRAIL_HALF_WIDTH + 2, TRAIL_HALF_WIDTH - 2);
+    s.z += s.vz * dt;
+
+    const smTerrain = sampleMountain(s.x, s.z, config, ctx.world.kickers, ctx.world.cliffBands);
+    const tangentVy = -(smTerrain.nx * s.vx + smTerrain.nz * s.vz) / Math.max(0.25, smTerrain.ny);
+
+    // SPACE on ground = Big Snowmobile Jump; second SPACE while mid-air = stylish hop-off!
+    let hoppedOffEarly = false;
+    if ((spacePressed || jumpTriggered) && s.airHeightM <= 0.14 && s.airCooldown <= 0) {
+      s.airVy = Math.max(6.4, tangentVy + 7.4);
+      s.airHeightM = 0.22;
+      s.airPeakHeightM = 0.22;
+      s.airLaunchY = smTerrain.height + 0.22;
+      s.wasAirborne = true;
+      spawnBurst(ctx, s.x, smTerrain.height + 0.4, s.z, "#fde047", 1.2);
+    } else if (spacePressed && s.airHeightM > 0.35) {
+      hoppedOffEarly = true;
+    }
+
+    if (s.airHeightM > 0 || s.airVy > 0) {
+      s.airVy -= GRAVITY * 1.42 * dt;
+      const nextWorldY = prevRiderWorldY + s.airVy * dt;
+      s.airHeightM = nextWorldY - smTerrain.height;
+      if (s.airHeightM <= 0) {
+        s.airHeightM = 0;
+        s.airVy = 0;
+        s.wasAirborne = false;
+        s.airCooldown = 0.28;
+        spawnBurst(ctx, s.x, smTerrain.height + 0.35, s.z, "#e0f2fe", 1.1);
+      }
+    }
+
+    s.y = smTerrain.height;
+    const fwdX = Math.sin(s.headingRad);
+    const fwdZ = -Math.cos(s.headingRad);
+    const forwardSlope = -(smTerrain.nx * fwdX + smTerrain.nz * fwdZ) / Math.max(0.22, smTerrain.ny);
+    s.pitchRad += (clamp(Math.atan(forwardSlope) * 0.85, -0.55, 0.45) - s.pitchRad) * expDamp(14, dt);
+    s.rollRad += (s.edgeLean * 0.42 - s.rollRad) * expDamp(10, dt);
+    s.sprayIntensity = s.airHeightM > 0.2 ? 0 : 1.15;
+
+    pr.x = s.x;
+    pr.y = s.y + s.airHeightM;
+    pr.z = s.z;
+    pr.headingRad = s.headingRad;
+    pr.treadPhase += dt * (12 + s.speedMs * 0.65);
+
+    // Scare bears away on proximity!
+    for (const b of ctx.world.bears) {
+      if (b.state === "frozen" || b.state === "disappeared" || b.state === "ridden") continue;
+      if (Math.hypot(b.x - s.x, b.z - s.z) < 18) {
+        b.state = "stunned";
+        b.stateTimer = Math.max(b.stateTimer, 3.5);
+      }
+    }
+
+    if (pr.timer <= 0 || hoppedOffEarly) {
+      pr.phase = "departing";
+      pr.timer = 1.2;
+      s.immunityTimer = Math.max(s.immunityTimer, 1.5);
+      s.immunityDuration = Math.max(s.immunityDuration, 1.5);
+      if (hoppedOffEarly) {
+        s.airVy = Math.max(s.airVy, 6.2);
+        setBanner(s, "🚀 HOPPED OFF SNOWMOBILE! PORCUPINES WAVING GOODBYE!", "boost", 1.7);
+      } else {
+        setBanner(s, "🦔 PORCUPINES WAVING GOODBYE! BACK ON YOUR EDGES!", "boost", 1.7);
+      }
+    }
+
+    if (s.cliffCamHoldTimer > 0) s.cliffCamHoldTimer = Math.max(0, s.cliffCamHoldTimer - dt);
+    s.verticalDropM = Math.max(0, ctx.world.summitElevationM - s.y);
+    s.progressPct = clamp((-s.z / RUN_LENGTH) * 100, 0, 100);
+    stepWorldEntities(s, dt, simTime, config, difficulty, handling, ctx, steerInput);
+    recordReplayFrame(s, ctx);
+
+    if (s.z <= BASE_LIFT_Z + 14 && Math.abs(s.x - LIFT_X) <= LIFT_CORRAL_HALF_WIDTH) {
+      pr.active = false;
+      pr.phase = "idle";
+      s.phase = "lift_load";
+      s.liftProgress = 0;
+      s.airHeightM = 0;
+      setBanner(s, "🚡 LIFT CAUGHT! +1,500 — HOPPING ON CHAIRLIFT!", "lift", 3.0);
+      spawnBurst(ctx, s.x, s.y + 0.5, s.z, "#38bdf8", 1.1);
+    } else if (s.z <= BASE_LIFT_Z - 4) {
+      pr.active = false;
+      pr.phase = "idle";
+      s.phase = "finished";
+      setBanner(s, "🏔️ BASE LODGE FINISH!", "lift", 2.8);
+      finalizeRun(s, config, false);
+    }
+    return s;
+  }
+
+  // ── 4-ANIMAL. RIDING A BEAR OR MOOSE MODE ───────────────────────────────
+  if (s.ridingAnimalKind !== "none") {
+    s.ridingAnimalTimer = Math.max(0, s.ridingAnimalTimer - dt);
+    s.isSwitch = false;
+    s.speedCheckBlend = 0;
+    s.overSpeedChatter = 0;
+
+    s.edgeLean += (steerInput - s.edgeLean) * expDamp(8.5, dt);
+    s.headingRad = wrapAngle(s.headingRad + s.edgeLean * 2.15 * dt);
+
+    const targetAnimalSpeed = input.up ? 32.0 : input.down ? 22.0 : 28.0;
+    s.speedMs += (targetAnimalSpeed - s.speedMs) * expDamp(4.5, dt);
+    s.speedMs = clamp(s.speedMs, 20.0, 32.0);
+    s.speedKmh = s.speedMs * 3.6;
+    if (s.speedKmh > s.maxSpeedKmh) s.maxSpeedKmh = s.speedKmh;
+
+    s.vx = Math.sin(s.headingRad) * s.speedMs;
+    s.vz = -Math.cos(s.headingRad) * s.speedMs;
+    s.x = clamp(s.x + s.vx * dt, -TRAIL_HALF_WIDTH + 2, TRAIL_HALF_WIDTH - 2);
+    s.z += s.vz * dt;
+
+    const rideTerrain = sampleMountain(s.x, s.z, config, ctx.world.kickers, ctx.world.cliffBands);
+    s.y = rideTerrain.height;
+    s.airHeightM = 0;
+    s.airVy = 0;
+    const fwdX = Math.sin(s.headingRad);
+    const fwdZ = -Math.cos(s.headingRad);
+    const forwardSlope = -(rideTerrain.nx * fwdX + rideTerrain.nz * fwdZ) / Math.max(0.22, rideTerrain.ny);
+    s.pitchRad += (clamp(Math.atan(forwardSlope) * 0.85, -0.55, 0.45) - s.pitchRad) * expDamp(14, dt);
+    s.rollRad += (s.edgeLean * 0.35 - s.rollRad) * expDamp(10, dt);
+    s.sprayIntensity = 0.95;
+
+    // Sync the ridden bear or moose directly under the rider!
+    if (s.ridingAnimalKind === "bear") {
+      const bear = ctx.world.bears.find((b) => b.id === s.ridingAnimalId);
+      if (bear) {
+        bear.x = s.x;
+        bear.y = s.y;
+        bear.z = s.z;
+        bear.vx = s.vx;
+        bear.vz = s.vz;
+        bear.headingRad = s.headingRad;
+        bear.stridePhase += dt * (10 + s.speedMs * 0.35);
+        bear.riddenTimer = s.ridingAnimalTimer;
+      }
+    } else if (s.ridingAnimalKind === "moose") {
+      const moose = ctx.world.moose.find((m) => m.id === s.ridingAnimalId);
+      if (moose) {
+        moose.x = s.x;
+        moose.y = s.y;
+        moose.z = s.z;
+        moose.vx = s.vx;
+        moose.vz = s.vz;
+        moose.headingRad = s.headingRad;
+        moose.stridePhase += dt * (10 + s.speedMs * 0.35);
+        moose.riddenTimer = s.ridingAnimalTimer;
+      }
+    }
+
+    let dismountedNow = false;
+    if (spacePressed || jumpTriggered) {
+      dismountRiddenAnimal(s, ctx, true, config);
+      dismountedNow = true;
+    } else if (s.ridingAnimalTimer <= 0) {
+      dismountRiddenAnimal(s, ctx, false, config);
+      dismountedNow = true;
+      setBanner(s, "🐾 DISMOUNTED CLEANLY! KEEP SHREDDING!", "boost", 1.35);
+    }
+
+    if (s.cliffCamHoldTimer > 0) s.cliffCamHoldTimer = Math.max(0, s.cliffCamHoldTimer - dt);
+    s.verticalDropM = Math.max(0, ctx.world.summitElevationM - s.y);
+    s.progressPct = clamp((-s.z / RUN_LENGTH) * 100, 0, 100);
+    stepWorldEntities(s, dt, simTime, config, difficulty, handling, ctx, steerInput);
+    recordReplayFrame(s, ctx);
+
+    if (s.z <= BASE_LIFT_Z + 14 && Math.abs(s.x - LIFT_X) <= LIFT_CORRAL_HALF_WIDTH) {
+      if (!dismountedNow) dismountRiddenAnimal(s, ctx, false, config);
+      s.phase = "lift_load";
+      s.liftProgress = 0;
+      s.airHeightM = 0;
+      setBanner(s, "🚡 LIFT CAUGHT! +1,500 — HOPPING ON CHAIRLIFT!", "lift", 3.0);
+      spawnBurst(ctx, s.x, s.y + 0.5, s.z, "#38bdf8", 1.1);
+    } else if (s.z <= BASE_LIFT_Z - 4) {
+      if (!dismountedNow) dismountRiddenAnimal(s, ctx, false, config);
+      s.phase = "finished";
+      setBanner(s, "🏔️ BASE LODGE FINISH!", "lift", 2.8);
+      finalizeRun(s, config, false);
+    }
+    return s;
+  }
+
   // ── 4A. PARK RAIL & BACKCOUNTRY LOG SLIDING MODE (SMOOTH SPINNING + LATERAL DRIFT!) ──
   if (s.onRail) {
     const rail = ctx.world.rails.find((r) => r.id === s.activeRailId);
@@ -1272,14 +1785,18 @@ export function stepSnowPhysics(
 
     if (!rail || s.z <= rail.zEnd) {
       // Smooth exit off the end of the rail/log, preserving exact spin angle seamlessly into the air!
+      const exitedRailId = rail ? rail.id : -1;
       s.onRail = false;
       s.activeRailId = -1;
+      s.lastRailId = exitedRailId;
+      s.lastRailExitTimer = 1.65;
       s.railCooldown = 0.55;
       const railSlopeVy = rail
         ? ((sampleRailSurfaceY(rail, s.z - 0.5, config, ctx.world.kickers, ctx.world.cliffBands) - railY) / 0.5) *
           s.speedMs
         : -s.speedMs * 0.3;
-      s.airVy = railSlopeVy;
+      const transferLipBoost = rail?.transferGroupId !== undefined ? 2.6 : 0.8;
+      s.airVy = railSlopeVy + transferLipBoost;
       s.airHeightM = Math.max(0.45, rail ? rail.heightOffset : 0.7);
       s.airLaunchY = groundY + s.airHeightM;
       s.switchLaunch = s.isSwitch;
@@ -1376,12 +1893,16 @@ export function stepSnowPhysics(
       if (poppedOff || slippedOffEdge) {
         s.onRail = false;
         s.activeRailId = -1;
+        s.lastRailId = rail.id;
+        s.lastRailExitTimer = 1.65;
         s.railCooldown = 0.6;
         const railSlopeVy =
           ((sampleRailSurfaceY(rail, s.z - 0.5, config, ctx.world.kickers, ctx.world.cliffBands) - nextRailY) / 0.5) *
           s.speedMs;
-        const popVy = poppedOff ? (2.8 + s.crouchCharge * 1.6) * handling.pumpPopMult : 0;
-        s.airVy = railSlopeVy + popVy;
+        const slopeRelativePop = poppedOff
+          ? Math.max(6.2, (5.8 + s.crouchCharge * 1.8) * handling.pumpPopMult)
+          : 0;
+        s.airVy = railSlopeVy + slopeRelativePop;
         s.switchLaunch = s.isSwitch;
         if (poppedOff && steerInput !== 0) {
           s.headingRad = clamp(steerInput * 0.36, -0.5, 0.5);
@@ -2177,7 +2698,15 @@ export function stepSnowPhysics(
       s.grabNameEarned = "";
       s.activeGrab = "none";
       s.wasAirborne = false;
+      s.railTransferCombo = 0;
     }
+  }
+
+  // Big Mountain Auto-View Hold Timer (#9)
+  if (s.inCliffDrop) {
+    s.cliffCamHoldTimer = 1.6;
+  } else if (s.cliffCamHoldTimer > 0) {
+    s.cliffCamHoldTimer = Math.max(0, s.cliffCamHoldTimer - dt);
   }
 
   s.y = newTerrain.height;
@@ -2225,6 +2754,8 @@ export function stepSnowPhysics(
 
   // ── 6. BASE LIFT ENTRANCE / FINISH CHECK ────────────────────────────────
   if (s.z <= BASE_LIFT_Z + 14 && Math.abs(s.x - LIFT_X) <= LIFT_CORRAL_HALF_WIDTH) {
+    s.porcupineRescue.active = false;
+    s.porcupineRescue.phase = "idle";
     s.phase = "lift_load";
     s.liftProgress = 0;
     s.airHeightM = 0;
@@ -2233,6 +2764,8 @@ export function stepSnowPhysics(
     setBanner(s, "🚡 LIFT CAUGHT! +1,500 — HOPPING ON CHAIRLIFT!", "lift", 3.0);
     spawnBurst(ctx, s.x, s.y + 0.5, s.z, "#38bdf8", 1.1);
   } else if (s.z <= BASE_LIFT_Z - 4) {
+    s.porcupineRescue.active = false;
+    s.porcupineRescue.phase = "idle";
     s.phase = "finished";
     setBanner(s, "🏔️ BASE LODGE FINISH!", "lift", 2.8);
     finalizeRun(s, config, false);
@@ -2253,12 +2786,24 @@ function triggerWipeout(
     return;
   }
 
+  if (cause === "bear") {
+    s.snowballs = 0;
+    s.snowballChargePts = 0;
+  }
+
   if (difficulty === "easy") {
     const closePenalty = 150;
     s.runScore = Math.max(0, s.runScore - closePenalty);
     s.speedMs = Math.max(7.5, s.speedMs * 0.68);
     spawnBurst(ctx, s.x, s.y + 0.6, s.z, "#e0f2fe", 0.8);
-    setBanner(s, `😅 CLOSE CALL (${cause.toUpperCase()}) · -${closePenalty} PTS`, "warn", 1.25);
+    setBanner(
+      s,
+      cause === "bear"
+        ? "🐻 BEAR ATE YOU & STOLE YOUR SNOWBALLS!"
+        : `😅 CLOSE CALL (${cause.toUpperCase()}) · -${closePenalty} PTS`,
+      "warn",
+      cause === "bear" ? 2.2 : 1.25,
+    );
     return;
   }
 
@@ -2275,7 +2820,14 @@ function triggerWipeout(
   s.crouchCharge = 0;
   s.boostTimer = 0;
   spawnBurst(ctx, s.x, s.y + 0.7, s.z, "#ffffff", 1.4);
-  setBanner(s, `${msg} (-${fallPenalty} PTS)`, "warn", 1.9);
+  setBanner(
+    s,
+    cause === "bear"
+      ? "🐻 BEAR ATE YOU & STOLE YOUR SNOWBALLS!"
+      : `${msg} (-${fallPenalty} PTS)`,
+    "warn",
+    cause === "bear" ? 2.2 : 1.9,
+  );
 }
 
 function stepWorldEntities(
@@ -2290,16 +2842,24 @@ function stepWorldEntities(
 ) {
   const { world, projectiles } = ctx;
   const ridingActive = s.phase === "riding";
+  const vehicleInvincible =
+    s.ridingAnimalKind !== "none" ||
+    (s.porcupineRescue.active && s.porcupineRescue.phase === "driving");
 
   // ── A. Park Rail & Fallen Timber Log Engagement + Solid Collision! ──
-  if (ridingActive && !s.onRail) {
+  if (ridingActive && !s.onRail && !vehicleInvincible) {
     const riderWorldY = s.y + s.airHeightM;
     for (const r of world.rails) {
       if (s.z <= r.zStart + 0.9 && s.z >= r.zEnd - 0.3) {
         const dx = s.x - r.x;
         const absDx = Math.abs(dx);
         const isLog = r.style === "log";
-        const topHalfW = r.style === "box" ? 0.96 : isLog ? 0.94 : 0.76;
+        const isPotentialTransfer =
+          s.lastRailExitTimer > 0 && s.lastRailId >= 0 && r.id !== s.lastRailId;
+        const topHalfW =
+          (r.style === "box" ? 0.96 : isLog ? 0.94 : 0.76) +
+          (isPotentialTransfer ? 0.34 : 0) +
+          (r.isCreekLog ? 0.22 : 0);
         const solidHalfW = r.style === "box" ? 0.82 : isLog ? 0.56 : 0.44;
         if (absDx >= topHalfW) continue;
 
@@ -2312,16 +2872,17 @@ function stepWorldEntities(
         );
         const heightOverRail = riderWorldY - railY;
 
-        // 1. Cleanly jumped or landed from a kicker onto the TOP surface of the rail / fallen timber log!
-        const maxTopBand = isLog ? 0.85 : 0.65;
+        // 1. Cleanly jumped or landed from a kicker/rail onto the TOP surface of the rail / fallen timber log!
+        const sameRailCooldown = s.railCooldown > 0 && r.id === s.lastRailId;
+        const maxTopBand = (isLog ? 0.85 : 0.65) + (isPotentialTransfer ? 0.35 : 0);
         if (
-          s.railCooldown <= 0 &&
+          !sameRailCooldown &&
           s.z >= r.zEnd + 1.2 &&
           s.airHeightM >= 0.16 &&
-          heightOverRail >= -0.35 &&
+          heightOverRail >= -0.4 &&
           heightOverRail <= maxTopBand
         ) {
-          if (s.airVy > 2.2 && heightOverRail > 0.1) continue;
+          if (s.airVy > 2.2 && heightOverRail > 0.12 && !isPotentialTransfer) continue;
 
           const fromKicker = s.activeLaunchKickerId >= 0;
           // Seamlessly preserve your exact touch-down X position, lateral momentum & mid-air spin angle!
@@ -2330,7 +2891,7 @@ function stepWorldEntities(
           s.railGrindSec = 0;
           s.railGrindPts = fromKicker && isLog ? 380 : 0;
           s.railTweakYaw = s.airSpinRad;
-          s.railVx = clamp(s.vx * 0.45, -4.2, 4.2);
+          s.railVx = clamp(s.vx * (isPotentialTransfer ? 0.25 : 0.45), -4.2, 4.2);
           s.edgeLean = steerInput * 0.6;
           s.headingRad = 0;
           s.airVy = 0;
@@ -2338,17 +2899,68 @@ function stepWorldEntities(
           s.activeLaunchKickerId = -1;
           s.wasAirborne = false;
           s.activeGrab = "none";
-          spawnBurst(ctx, s.x, railY + 0.08, s.z, isLog ? "#e7d4b5" : "#fde047", isLog ? 1.0 : 0.8);
-          setBanner(
-            s,
-            isLog
-              ? fromKicker
-                ? "🪵🔥 KICKER TO LOG SLIDE! +380 · ←/→ SPIN · RELEASE [SPACE] POP!"
-                : "🪵 LOG SLIDE! ←/→ SPIN · RELEASE [SPACE] POP OFF!"
-              : "🛹 ON THE RAIL! ←/→ SPIN · RELEASE [SPACE] POP OFF!",
-            "boost",
-            1.45,
+          spawnBurst(
+            ctx,
+            s.x,
+            railY + 0.08,
+            s.z,
+            isPotentialTransfer ? "#facc15" : isLog ? "#e7d4b5" : "#fde047",
+            isPotentialTransfer ? 1.4 : isLog ? 1.0 : 0.8,
           );
+
+          if (r.isCreekLog) {
+            s.creekLogsGrinded += 1;
+            awardPoints(s, 500, true);
+            recordHighlightCandidate(
+              ctx,
+              "rail",
+              "🪵 CREEK CANYON LOG GRIND!",
+              "BRIDGED THE CANYON · +500",
+              500,
+              1120,
+              s.runTimeSec - 1.5,
+              s.runTimeSec,
+              s.runTimeSec + 1.5,
+            );
+          }
+
+          if (isPotentialTransfer) {
+            s.railTransferCombo += 1;
+            s.railTransfers += 1;
+            s.lastRailExitTimer = 0;
+            const bonus = 750 * s.railTransferCombo;
+            awardPoints(s, bonus, true);
+            recordHighlightCandidate(
+              ctx,
+              "rail",
+              `⚡ RAIL TRANSFER ×${s.railTransferCombo}!`,
+              `RAIL-TO-RAIL COMBO · +${bonus}`,
+              bonus,
+              bonus + 560,
+              s.runTimeSec - 1.8,
+              s.runTimeSec,
+              s.runTimeSec + 1.5,
+            );
+            setBanner(
+              s,
+              `⚡ RAIL-TO-RAIL TRANSFER x${s.railTransferCombo}! +${bonus}`,
+              "power",
+              1.85,
+            );
+          } else if (r.isCreekLog) {
+            setBanner(s, "🪵 LOG GRIND OVER CREEK! +500", "boost", 1.75);
+          } else {
+            setBanner(
+              s,
+              isLog
+                ? fromKicker
+                  ? "🪵🔥 KICKER TO LOG SLIDE! +380 · ←/→ SPIN · RELEASE [SPACE] POP!"
+                  : "🪵 LOG SLIDE! ←/→ SPIN · RELEASE [SPACE] POP OFF!"
+                : "🛹 ON THE RAIL! ←/→ SPIN · RELEASE [SPACE] POP OFF!",
+              "boost",
+              1.45,
+            );
+          }
           break;
         }
 
@@ -2534,9 +3146,50 @@ function stepWorldEntities(
       }
     }
 
+    if (!hitSomething && world.liftJerrys.length > 0) {
+      for (const lj of world.liftJerrys) {
+        if (lj.state !== "riding") continue;
+        const dx = pr.x - lj.x;
+        const dy = pr.y - (lj.y + 0.8);
+        const dz = pr.z - lj.z;
+        if (Math.hypot(dx, dy, dz) < 2.4) {
+          lj.state = "falling";
+          lj.vy = 2.5;
+          lj.vx = -3.5;
+          lj.vz = pr.vz * 0.15;
+          lj.fallTimer = 0;
+          s.liftJerrysKnocked += 1;
+          awardPoints(s, 400, false);
+          spawnBurst(ctx, lj.x, lj.y + 0.8, lj.z, "#7dd3fc", 1.6);
+          const sbRec = ctx.replaySnowballs.find((r) => r.id === pr.id);
+          if (sbRec) {
+            sbRec.endTime = s.runTimeSec;
+            sbRec.hitX = lj.x;
+            sbRec.hitY = lj.y + 0.8;
+            sbRec.hitZ = lj.z;
+            sbRec.hitColor = "#7dd3fc";
+          }
+          recordHighlightCandidate(
+            ctx,
+            "jerry_freeze",
+            "🎯 CHAIRLIFT JERRY SNIPE!",
+            "KNOCKED OFF THE LIFT · +400",
+            400,
+            1240,
+            s.runTimeSec - 1.5,
+            s.runTimeSec,
+            s.runTimeSec + 1.8,
+          );
+          setBanner(s, "🎯 KNOCKED JERRY OFF THE CHAIRLIFT! +400", "power", 2.0);
+          hitSomething = true;
+          break;
+        }
+      }
+    }
+
     if (!hitSomething) {
       for (const b of world.bears) {
-        if (b.state === "stunned") continue;
+        if (b.state === "frozen" || b.state === "disappeared" || b.state === "ridden") continue;
         const dx = pr.x - b.x;
         const dz = pr.z - b.z;
         if (dx * dx + dz * dz < 7.8) {
@@ -2545,46 +3198,49 @@ function stepWorldEntities(
             const gj = world.jerrys.find((jr) => jr.id === b.grabbedJerryId);
             if (gj) {
               gj.grabbedByBearId = -1;
-              gj.bonked = true;
-              gj.bonkTimer = 2.6;
-              gj.bonkVx = (b.x >= 0 ? -1 : 1) * 7.5;
-              gj.bonkVy = 6.4;
-              gj.bonkVz = -3.5;
+              gj.bonked = false;
+              gj.bonkTimer = 0;
+              const toTrail = Math.sign(getTrailCenterX(gj.z) - gj.x) || 1;
+              gj.x = clamp(gj.x + toTrail * 2.4, -TRAIL_HALF_WIDTH + 4, TRAIL_HALF_WIDTH - 4);
+              gj.y = sampleMountainHeight(gj.x, gj.z, config, world.kickers, world.cliffBands);
             }
             b.grabbedJerryId = -1;
+            s.jerrysRescued += 1;
           }
-          b.state = "stunned";
-          b.stateTimer = 4.5;
+          b.state = "frozen";
+          b.freezeTimer = 1.35;
+          b.vx = 0;
+          b.vz = 0;
+          s.bearsFrozen += 1;
           s.bearsEvaded += 1;
-          s.immunityTimer = 4.0;
-          s.immunityDuration = 4.0;
-          const pts = hadJerry ? 1100 : 900;
+          s.immunityTimer = Math.max(s.immunityTimer, 4.0);
+          s.immunityDuration = Math.max(s.immunityDuration, 4.0);
+          const pts = hadJerry ? 750 : 450;
           awardPoints(s, pts, false);
-          spawnBurst(ctx, b.x, b.y + 1.3, b.z, "#bae6fd", 1.7);
+          spawnBurst(ctx, b.x, b.y + 1.2, b.z, "#22d3ee", 1.75);
+          spawnBurst(ctx, b.x, b.y + 1.5, b.z, "#bae6fd", 1.35);
           const sbRec = ctx.replaySnowballs.find((r) => r.id === pr.id);
           if (sbRec) {
             sbRec.endTime = s.runTimeSec;
             sbRec.hitX = b.x;
             sbRec.hitY = b.y + 1.3;
             sbRec.hitZ = b.z;
-            sbRec.hitColor = "#bae6fd";
+            sbRec.hitColor = "#22d3ee";
           }
           recordHighlightCandidate(
             ctx,
             "snowball",
-            hadJerry ? "🐻🤡❄️ JERRY RESCUE SNIPE!" : "🐻❄️ BEAR SNOWBALLED!",
-            hadJerry ? "SAVED JERRY FROM BEAR · FROST SHIELD" : "DIRECT BEAR HIT · FROST IMMUNITY",
+            hadJerry ? "🦸 JERRY RESCUED FROM BEAR!" : "🧊 BEAR FROZEN!",
+            hadJerry ? "BEAR FROZEN · JERRY FREED · +750" : "DIRECT SNOWBALL FREEZE · +450",
             pts,
-            pts + 320,
+            pts + 420,
             s.runTimeSec - 1.5,
             s.runTimeSec,
             s.runTimeSec + 1.6,
           );
           setBanner(
             s,
-            hadJerry
-              ? "🐻🤡❄️ SAVED THE JERRY FROM THE BEAR! +1,100 · FROST SHIELD!"
-              : "🐻❄️ BEAR SNOWBALLED! +900 · FROST IMMUNITY ACTIVE!",
+            hadJerry ? "🦸 JERRY RESCUED FROM BEAR! +750" : "🧊 BEAR FROZEN! +450",
             "power",
             2.1,
           );
@@ -2678,7 +3334,7 @@ function stepWorldEntities(
       const dx = Math.abs(rk.x - s.x);
       if (dx > rk.rx + 2.0) continue;
       if (dx < rk.rx + 0.35 && dz < rk.rz + 0.35 && s.airHeightM < rk.ry * 0.68) {
-        if (s.immunityTimer > 0) {
+        if (s.immunityTimer > 0 || vehicleInvincible) {
           const pushX = s.x >= rk.x ? 1 : -1;
           s.x = rk.x + pushX * (rk.rx + 0.6);
           spawnBurst(ctx, rk.x, rk.y + 1.0, rk.z, "#7dd3fc", 0.9);
@@ -2721,8 +3377,8 @@ function stepWorldEntities(
           s.x = t.x + nx * safeDist;
           s.z = t.z + nz * safeDist;
 
-          if (s.immunityTimer > 0) {
-            s.speedMs = Math.max(5.5, s.speedMs * 0.82);
+          if (s.immunityTimer > 0 || vehicleInvincible) {
+            s.speedMs = Math.max(5.5, s.speedMs * 0.88);
             s.headingRad = clamp(nx * 0.45, -0.8, 0.8);
             spawnBurst(ctx, t.x, t.y + 1.4, t.z, "#7dd3fc", 0.9);
           } else {
@@ -2800,24 +3456,34 @@ function stepWorldEntities(
       j.z = RUN_END_Z + 25;
       j.vz = 0;
     }
-    j.y = sampleMountainHeight(j.x, j.z, config, world.kickers);
+    resolveWildlifeObstacleCollision(j, 0.55, world);
+    j.y = sampleMountainHeight(j.x, j.z, config, world.kickers, world.cliffBands);
 
     if (!ridingActive) continue;
     const dx = j.x - s.x;
     const dz = j.z - s.z;
     const dist = Math.hypot(dx, dz);
 
-    if (dist < 1.65 && s.airHeightM < 1.8) {
-      if (s.immunityTimer > 0 || s.onRail) {
+    if (dist < (vehicleInvincible ? 2.15 : 1.65) && s.airHeightM < 1.8) {
+      if (vehicleInvincible || s.immunityTimer > 0 || s.onRail) {
         j.bonked = true;
         j.bonkTimer = 2.4;
-        j.bonkVx = (j.x >= s.x ? 1 : -1) * 11;
-        j.bonkVy = 5.5;
+        j.bonkVx = (j.x >= s.x ? 1 : -1) * 11.5;
+        j.bonkVy = 5.8;
         j.bonkVz = s.vz * 0.35;
         s.jerrysBonked += 1;
         awardPoints(s, 450, false);
-        spawnBurst(ctx, j.x, j.y + 1.0, j.z, "#38bdf8", 1.35);
-        setBanner(s, "🛡️ FROST SHIELD SMASHED JERRY! +450", "power", 1.4);
+        spawnBurst(ctx, j.x, j.y + 1.0, j.z, vehicleInvincible ? "#fde047" : "#38bdf8", 1.35);
+        setBanner(
+          s,
+          s.porcupineRescue.active && s.porcupineRescue.phase === "driving"
+            ? "🛷 SNOWMOBILE SMASHED JERRY ASIDE! +450"
+            : s.ridingAnimalKind !== "none"
+              ? "🐾 ANIMAL MOUNT KNOCKED JERRY ASIDE! +450"
+              : "🛡️ FROST SHIELD SMASHED JERRY! +450",
+          "power",
+          1.4,
+        );
       } else {
         j.bonked = true;
         j.bonkTimer = 2.0;
@@ -2842,6 +3508,38 @@ function stepWorldEntities(
     }
   }
 
+  // ── F2. Arcade Chairlift Jerrys (Synced with s.liftPhase, tumble when sniped!) ──
+  for (const lj of world.liftJerrys) {
+    if (lj.state === "riding") {
+      const pos = getUphillChairWorldPos(
+        lj.chairIndex,
+        s.liftPhase,
+        config,
+        world.kickers,
+        world.cliffBands,
+      );
+      lj.x = pos.x;
+      lj.y = pos.y;
+      lj.z = pos.z;
+    } else if (lj.state === "falling") {
+      lj.fallTimer += dt;
+      lj.vy -= 18 * dt;
+      lj.x += lj.vx * dt;
+      lj.y += lj.vy * dt;
+      lj.z += lj.vz * dt;
+      lj.tumbleRad += 9.5 * dt;
+      const groundY = sampleMountainHeight(lj.x, lj.z, config, world.kickers, world.cliffBands);
+      if (lj.y <= groundY) {
+        lj.y = groundY;
+        lj.vx = 0;
+        lj.vy = 0;
+        lj.vz = 0;
+        lj.state = "fallen";
+        spawnBurst(ctx, lj.x, lj.y + 0.5, lj.z, "#f0f9ff", 1.35);
+      }
+    }
+  }
+
   // ── G. Mountain Bears (Always grounded on snow, visibly spot you, then CHASE downhill!) ──
   let maxBearThreat = 0;
   let nearestBear = 999;
@@ -2852,6 +3550,21 @@ function stepWorldEntities(
     (0.88 + config.bearActivity * 0.12);
 
   for (const b of world.bears) {
+    if (b.state === "disappeared" || b.state === "ridden") continue;
+
+    if (b.state === "frozen") {
+      b.freezeTimer -= dt;
+      b.vx = 0;
+      b.vz = 0;
+      b.y = sampleMountainHeight(b.x, b.z, config, world.kickers, world.cliffBands);
+      if (b.freezeTimer <= 0) {
+        spawnBurst(ctx, b.x, b.y + 1.0, b.z, "#67e8f9", 2.0);
+        spawnBurst(ctx, b.x, b.y + 1.3, b.z, "#e0f2fe", 1.5);
+        b.state = "disappeared";
+      }
+      continue;
+    }
+
     const dx = s.x - b.x;
     const dz = s.z - b.z;
     const dist = Math.hypot(dx, dz);
@@ -2866,6 +3579,7 @@ function stepWorldEntities(
       b.vz = (retZ / rLen) * 5.2;
       b.x += b.vx * dt;
       b.z += b.vz * dt;
+      resolveWildlifeObstacleCollision(b, 1.0 * b.scale, world);
       b.headingRad = Math.atan2(b.vx, -b.vz);
       b.stridePhase += dt * 7;
       b.y = sampleMountainHeight(b.x, b.z, config, world.kickers, world.cliffBands);
@@ -2879,18 +3593,19 @@ function stepWorldEntities(
     }
 
     if (b.state === "carry_jerry") {
-      // Comedic Bear-Kidnaps-Jerry Sprint! Bear hoists the kicking Jerry and sprints off into the timberline!
+      // Comedic Bear-Kidnaps-Jerry Sprint! Bear hoists the kicking Jerry and lugs them toward the forest edge!
       b.stateTimer -= dt;
-      b.stridePhase += dt * 15.5;
+      b.stridePhase += dt * 13.5;
       const fleeSide = b.homeX >= 0 ? 1 : -1;
       const fleeTargetX = fleeSide * (TRAIL_HALF_WIDTH + 14);
       const fdx = fleeTargetX - b.x;
       const fdz = b.homeZ - b.z;
       const fLen = Math.max(0.1, Math.hypot(fdx, fdz));
-      b.vx = (fdx / fLen) * 12.8;
-      b.vz = (fdz / fLen) * 4.5;
+      b.vx = (fdx / fLen) * 8.8;
+      b.vz = (fdz / fLen) * 3.5;
       b.x += b.vx * dt;
       b.z += b.vz * dt;
+      resolveWildlifeObstacleCollision(b, 1.0 * b.scale, world);
       b.headingRad = Math.atan2(b.vx, -b.vz);
       b.y = sampleMountainHeight(b.x, b.z, config, world.kickers, world.cliffBands);
 
@@ -2925,14 +3640,29 @@ function stepWorldEntities(
       b.x += b.vx * dt;
       b.headingRad = b.vx >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
 
-      // Opportunistically spot & sprint to grab a nearby wandering Jerry!
+      // Reliably spot & grab a nearby free Jerry to lug them sideways into the forest!
       let grabbedJerryNow = false;
-      if (world.jerrys.length > 0 && dist < 110) {
+      if (world.jerrys.length > 0 && dist < 120) {
         for (const j of world.jerrys) {
           if (j.bonked || j.grabbedByBearId >= 0) continue;
           const jDist = Math.hypot(j.x - b.x, j.z - b.z);
-          if (jDist < 24 && (b.id + j.id) % 2 === 0) {
-            // Lunge toward the Jerry and grab them if close!
+          if (jDist < 9.5) {
+            b.state = "carry_jerry";
+            b.stateTimer = 8.5;
+            b.grabbedJerryId = j.id;
+            j.grabbedByBearId = b.id;
+            spawnBurst(ctx, j.x, j.y + 1.1, j.z, "#fef08a", 1.3);
+            if (dist < 95) {
+              setBanner(
+                s,
+                "🐻🤡 BEAR CARRYING JERRY INTO THE WOODS! SNOWBALL [F] TO RESCUE!",
+                "power",
+                2.5,
+              );
+            }
+            grabbedJerryNow = true;
+            break;
+          } else if (jDist < 24 && (b.id + j.id) % 2 === 0) {
             const jdx = j.x - b.x;
             const jdz = j.z - b.z;
             b.vx = (jdx / Math.max(0.1, jDist)) * 12.0;
@@ -2941,16 +3671,6 @@ function stepWorldEntities(
             b.z += b.vz * dt;
             b.headingRad = Math.atan2(b.vx, -b.vz);
             b.stridePhase += dt * 10;
-            if (jDist < 2.6) {
-              b.state = "carry_jerry";
-              b.stateTimer = 6.5;
-              b.grabbedJerryId = j.id;
-              j.grabbedByBearId = b.id;
-              spawnBurst(ctx, j.x, j.y + 1.1, j.z, "#fef08a", 1.3);
-              if (dist < 85) {
-                setBanner(s, "🐻🤡 A BEAR JUST GRABBED A JERRY AND RAN OFF WITH THEM!!", "power", 2.4);
-              }
-            }
             grabbedJerryNow = true;
             break;
           }
@@ -2958,7 +3678,14 @@ function stepWorldEntities(
       }
 
       // Spot the skier from the trees as they ski into range (give clear reaction window, never blindside!)
-      if (!grabbedJerryNow && ridingActive && dist < bearAggroDist && s.z <= b.z + 24 && s.z >= b.z - 18) {
+      if (
+        !grabbedJerryNow &&
+        ridingActive &&
+        !vehicleInvincible &&
+        dist < bearAggroDist &&
+        s.z <= b.z + 24 &&
+        s.z >= b.z - 18
+      ) {
         b.state = "alert";
         b.stateTimer = 0.78;
         b.y = sampleMountainHeight(b.x, b.z, config, world.kickers, world.cliffBands);
@@ -3004,11 +3731,11 @@ function stepWorldEntities(
           if (j.bonked || j.grabbedByBearId >= 0) continue;
           if (Math.hypot(j.x - b.x, j.z - b.z) < 2.8) {
             b.state = "carry_jerry";
-            b.stateTimer = 6.5;
+            b.stateTimer = 8.5;
             b.grabbedJerryId = j.id;
             j.grabbedByBearId = b.id;
             spawnBurst(ctx, j.x, j.y + 1.1, j.z, "#fef08a", 1.35);
-            setBanner(s, "🐻🤡 BEAR GRABBED A JERRY INSTEAD & BOLTED INTO THE WOODS!", "power", 2.4);
+            setBanner(s, "🐻🤡 BEAR GRABBED A JERRY! SNOWBALL [F] TO RESCUE!", "power", 2.4);
             break;
           }
         }
@@ -3025,8 +3752,60 @@ function stepWorldEntities(
       }
     }
 
+    resolveWildlifeObstacleCollision(b, 1.0 * b.scale, world);
     // CRITICAL: Always include world.cliffBands so bears ride cleanly ON TOP of Big Mountain snow!
     b.y = sampleMountainHeight(b.x, b.z, config, world.kickers, world.cliffBands);
+
+    // Mount & Ride Bear when descending cleanly onto its back from mid-air!
+    if (
+      ridingActive &&
+      !vehicleInvincible &&
+      !s.onRail &&
+      s.airHeightM > 0.25 &&
+      s.airHeightM < 2.8 &&
+      s.airVy <= 1.5 &&
+      dist < 2.3
+    ) {
+      if (b.grabbedJerryId >= 0) {
+        const gj = world.jerrys.find((jr) => jr.id === b.grabbedJerryId);
+        if (gj) gj.grabbedByBearId = -1;
+        b.grabbedJerryId = -1;
+      }
+      s.ridingAnimalKind = "bear";
+      s.ridingAnimalId = b.id;
+      s.ridingAnimalTimer = 8.0;
+      b.state = "ridden";
+      b.riddenTimer = 8.0;
+      s.airHeightM = 0;
+      s.airVy = 0;
+      s.wasAirborne = false;
+      s.inCliffDrop = false;
+      s.activeGrab = "none";
+      s.airSpinRad = 0;
+      s.airPitchTweak = 0;
+      s.animalsRidden += 1;
+      awardPoints(s, 600, true);
+      spawnBurst(ctx, b.x, b.y + 1.2, b.z, "#fbbf24", 1.5);
+      recordHighlightCandidate(
+        ctx,
+        "speed",
+        "🐻 BEAR RIDER!",
+        "MOUNTED A GRIZZLY MID-AIR · +600",
+        600,
+        1420,
+        s.runTimeSec - 1.4,
+        s.runTimeSec,
+        s.runTimeSec + 2.2,
+      );
+      setBanner(s, "🐻 RIDING A BEAR! +600", "power", 2.3);
+      continue;
+    }
+
+    if (vehicleInvincible && dist < 14) {
+      b.state = "stunned";
+      b.stateTimer = Math.max(b.stateTimer, 3.5);
+      continue;
+    }
 
     if (ridingActive && b.state === "charge" && dist < 2.0 * b.scale && s.airHeightM < 1.9) {
       if (s.immunityTimer > 0) {
@@ -3036,6 +3815,11 @@ function stepWorldEntities(
         awardPoints(s, 650, false);
         spawnBurst(ctx, b.x, b.y + 1.2, b.z, "#38bdf8", 1.4);
         setBanner(s, "🛡️ FROST SHIELD REPELLED THE BEAR! +650", "power", 1.6);
+      } else if (s.porcupineCharges > 0 && !s.porcupineRescue.active) {
+        // Auto-trigger Porcupine Snowmobile Rescue right before the bear eats you!
+        b.state = "stunned";
+        b.stateTimer = 4.0;
+        triggerPorcupineRescue(s, ctx, config, true);
       } else {
         b.state = "stunned";
         b.stateTimer = 3.2;
@@ -3044,7 +3828,7 @@ function stepWorldEntities(
           ctx,
           "bear",
           difficulty,
-          "🐻 THE BEAR CAUGHT YOU! TUCK [SPACE] TO OUTRUN OR [F] SNOWBALL IT!",
+          "🐻 BEAR ATE YOU & STOLE YOUR SNOWBALLS!",
         );
       }
     }
@@ -3056,6 +3840,8 @@ function stepWorldEntities(
   // ── H. Stubborn Alpine Bull Moose (Actively steps laterally RIGHT into your lane ahead of you!) ──
   const mooseSpeed = difficulty === "pro" ? 8.6 : difficulty === "mid" ? 7.2 : 5.4;
   for (const m of world.moose) {
+    if (m.state === "ridden") continue;
+
     const dx = s.x - m.x;
     const dz = s.z - m.z;
     const dist = Math.hypot(dx, dz);
@@ -3067,6 +3853,7 @@ function stepWorldEntities(
       m.vx = (targetX - m.x) * 1.4;
       m.vz = 0;
       m.x += m.vx * dt;
+      resolveWildlifeObstacleCollision(m, 1.1 * m.scale, world);
       m.headingRad = m.vx >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
       m.stridePhase += dt * 7.5;
       m.y = sampleMountainHeight(m.x, m.z, config, world.kickers, world.cliffBands);
@@ -3080,7 +3867,7 @@ function stepWorldEntities(
     }
 
     // Rider approaching uphill of the moose (`s.z > m.z`): moose stubbornly trots into your projected X path!
-    if (ridingActive && dz > 5 && dz < 72 && Math.abs(dx) < 34) {
+    if (ridingActive && !vehicleInvincible && dz > 5 && dz < 72 && Math.abs(dx) < 34) {
       if (m.state !== "block") {
         m.state = "block";
         m.stateTimer = 5.0;
@@ -3112,9 +3899,49 @@ function stepWorldEntities(
       m.headingRad = m.vx >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
     }
 
+    resolveWildlifeObstacleCollision(m, 1.1 * m.scale, world);
     m.y = sampleMountainHeight(m.x, m.z, config, world.kickers, world.cliffBands);
 
     if (!ridingActive) continue;
+
+    // Mount & Ride Moose when descending cleanly onto its back from mid-air!
+    if (
+      !vehicleInvincible &&
+      !s.onRail &&
+      s.airHeightM > 0.25 &&
+      s.airHeightM < 2.8 &&
+      s.airVy <= 1.5 &&
+      dist < 2.3
+    ) {
+      s.ridingAnimalKind = "moose";
+      s.ridingAnimalId = m.id;
+      s.ridingAnimalTimer = 8.0;
+      m.state = "ridden";
+      m.riddenTimer = 8.0;
+      s.airHeightM = 0;
+      s.airVy = 0;
+      s.wasAirborne = false;
+      s.inCliffDrop = false;
+      s.activeGrab = "none";
+      s.airSpinRad = 0;
+      s.airPitchTweak = 0;
+      s.animalsRidden += 1;
+      awardPoints(s, 600, true);
+      spawnBurst(ctx, m.x, m.y + 1.4, m.z, "#fbbf24", 1.5);
+      recordHighlightCandidate(
+        ctx,
+        "speed",
+        "🦌 MOOSE RIDER!",
+        "MOUNTED A BULL MOOSE MID-AIR · +600",
+        600,
+        1420,
+        s.runTimeSec - 1.4,
+        s.runTimeSec,
+        s.runTimeSec + 2.2,
+      );
+      setBanner(s, "🦌 RIDING A MOOSE! +600", "power", 2.3);
+      continue;
+    }
 
     // Solid physical moose collision!
     const hitRadius = 1.95 * m.scale;
@@ -3124,12 +3951,17 @@ function stepWorldEntities(
       s.x = m.x + nx * (hitRadius + 0.35);
       s.z = m.z + nz * (hitRadius + 0.35);
 
-      if (s.immunityTimer > 0) {
+      if (vehicleInvincible || s.immunityTimer > 0) {
         m.state = "stunned";
         m.stateTimer = 4.5;
         awardPoints(s, 550, false);
-        spawnBurst(ctx, m.x, m.y + 1.5, m.z, "#38bdf8", 1.35);
-        setBanner(s, "🛡️ FROST SHIELD BOUNCED THE MOOSE! +550", "power", 1.5);
+        spawnBurst(ctx, m.x, m.y + 1.5, m.z, vehicleInvincible ? "#fde047" : "#38bdf8", 1.35);
+        setBanner(
+          s,
+          vehicleInvincible ? "🐾 BOUNCED THE MOOSE ASIDE! +550" : "🛡️ FROST SHIELD BOUNCED THE MOOSE! +550",
+          "power",
+          1.5,
+        );
       } else {
         m.state = "stunned";
         m.stateTimer = 3.2;

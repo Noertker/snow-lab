@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  CameraMode,
   CompPlayer,
   ControlInput,
   Difficulty,
@@ -48,6 +49,8 @@ const DEFAULT_GEAR: GearConfig = {
   skiShape: { ...SKI_SHAPE_PRESETS.all_mountain.config },
 };
 
+const CAMERA_MODES: CameraMode[] = ["auto", "big_line", "chase", "wide", "pov"];
+
 const COMP_STAGES: { rideStyle: RideStyle; presetId: MountainPresetId; label: string }[] = [
   { rideStyle: "park", presetId: "bluebird", label: "🛹 Park" },
   { rideStyle: "big_mtn", presetId: "powder", label: "🏔️ Big Mtn" },
@@ -58,6 +61,7 @@ export function App() {
   const [mountain, setMountain] = useState<MountainConfig>({ ...MOUNTAIN_PRESETS.bluebird.config });
   const [gear, setGear] = useState<GearConfig>(DEFAULT_GEAR);
   const [rideStyle, setRideStyle] = useState<RideStyle>("big_mtn");
+  const [cameraMode, setCameraMode] = useState<CameraMode>("auto");
   const [difficulty, setDifficulty] = useState<Difficulty>("mid");
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>("high");
   const [panelsOpen, setPanelsOpen] = useState(false);
@@ -124,6 +128,7 @@ export function App() {
     grabDown: false,
     snowballTriggerCount: 0,
     jumpTriggerCount: 0,
+    porcupineTriggerCount: 0,
   });
 
   const resetToSummit = useCallback(
@@ -149,6 +154,7 @@ export function App() {
       nextState.lastSpaceReleaseCount = inputRef.current.spaceReleaseCount;
       nextState.lastSnowballTriggerCount = inputRef.current.snowballTriggerCount;
       nextState.lastJumpTriggerCount = inputRef.current.jumpTriggerCount;
+      nextState.lastPorcupineTriggerCount = inputRef.current.porcupineTriggerCount;
       nextState.lastCompletedRunId = simStateRef.current.lastCompletedRunId;
       processedRunIdRef.current = nextState.lastCompletedRunId;
       simStateRef.current = nextState;
@@ -270,6 +276,10 @@ export function App() {
 
   const handleLaunchSnowball = useCallback(() => {
     inputRef.current.snowballTriggerCount += 1;
+  }, []);
+
+  const handleTriggerPorcupine = useCallback(() => {
+    inputRef.current.porcupineTriggerCount += 1;
   }, []);
 
   const handleStartReplay = useCallback(
@@ -512,6 +522,14 @@ export function App() {
         inp.snowballTriggerCount += 1;
       }
 
+      if (code === "KeyP" && !e.repeat) {
+        inp.porcupineTriggerCount += 1;
+      }
+
+      if (code === "KeyC" && !e.repeat) {
+        setCameraMode((prev) => CAMERA_MODES[(CAMERA_MODES.indexOf(prev) + 1) % CAMERA_MODES.length]);
+      }
+
       if (code === "KeyN" && !e.repeat) {
         resetToSummit();
       }
@@ -598,7 +616,7 @@ export function App() {
           mountain={mountain}
           gear={gear}
           rideStyle={rideStyle}
-          cameraMode="chase"
+          cameraMode={cameraMode}
           difficulty={difficulty}
           graphicsQuality={graphicsQuality}
           simPaused={simPaused}
@@ -632,6 +650,8 @@ export function App() {
           setGear={setGear}
           rideStyle={rideStyle}
           setRideStyle={setRideStyle}
+          cameraMode={cameraMode}
+          setCameraMode={setCameraMode}
           difficulty={difficulty}
           setDifficulty={setDifficulty}
           graphicsQuality={graphicsQuality}
@@ -641,6 +661,7 @@ export function App() {
           simCtxRef={simCtxRef}
           onResetToSummit={() => resetToSummit()}
           onLaunchSnowball={handleLaunchSnowball}
+          onTriggerPorcupine={handleTriggerPorcupine}
           onOpenMenu={handleOpenMenu}
           panelsOpen={panelsOpen}
           setPanelsOpen={setPanelsOpen}

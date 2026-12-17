@@ -665,6 +665,120 @@ body,
   color: #0f766e;
 }
 
+.hud-snowball-chip.snowballs-empty {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  opacity: 0.82;
+}
+
+/* ── Porcupine Rescue Snowmobile [P] HUD Strip ─────────────────────── */
+.porcupine-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid #dbeaf7;
+}
+
+.porcupine-strip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #4b5563;
+}
+
+.porcupine-label {
+  letter-spacing: 0.04em;
+  color: #78350f;
+}
+
+.porcupine-ready .porcupine-label {
+  color: #b45309;
+}
+
+.porcupine-driving .porcupine-label {
+  color: #dc2626;
+}
+
+.porcupine-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.porcupine-pts {
+  color: #52708d;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.porcupine-timer {
+  color: #dc2626;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes porcupinePulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55), 0 2px 10px rgba(217, 119, 6, 0.45);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(245, 158, 11, 0), 0 3px 14px rgba(245, 158, 11, 0.65);
+    transform: scale(1.03);
+  }
+}
+
+.porcupine-ready-btn {
+  border: 1px solid #d97706;
+  background: linear-gradient(135deg, #f59e0b, #facc15);
+  color: #451a03;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  padding: 3px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  animation: porcupinePulse 1.4s ease-in-out infinite;
+}
+
+.porcupine-ready-btn:hover {
+  background: linear-gradient(135deg, #fbbf24, #fde047);
+}
+
+.porcupine-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #e5eef7;
+  border: 1px solid #cfe0f0;
+  overflow: hidden;
+}
+
+.porcupine-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.1s linear;
+}
+
+.porcupine-fill-charge {
+  background: linear-gradient(90deg, #d97706, #fbbf24);
+}
+
+.porcupine-fill-ready {
+  background: linear-gradient(90deg, #f59e0b, #fde047);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.6);
+}
+
+.porcupine-fill-driving {
+  background: linear-gradient(90deg, #dc2626, #f59e0b, #facc15);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.55);
+}
+
 .telemetry-strip {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -705,7 +819,8 @@ body,
 }
 
 .controls-legend kbd,
-.howto-keys kbd {
+.howto-keys kbd,
+.howto-extra kbd {
   display: inline-block;
   padding: 1px 5px;
   margin-right: 2px;

@@ -222,17 +222,17 @@ export function MenuOverlays({
                 </div>
               </div>
               <div className="howto-card">
-                <span className="howto-step">3. AIR &amp; SNOWBALLS</span>
+                <span className="howto-step">3. AIR, SNOWBALLS &amp; RESCUE</span>
                 <div className="howto-keys">
-                  Air <kbd>SPACE</kbd> Grab · <kbd>↑</kbd>/<kbd>↓</kbd> Flip · <kbd>F</kbd> Throw
+                  Air <kbd>SPACE</kbd> Grab · <kbd>F</kbd> Snowball · <kbd>P</kbd> Porcupine
                 </div>
               </div>
             </div>
             <div className="howto-extra">
-              <span>🦅 Drop Big Mtn Cliffs &amp; Chutes</span>
-              <span>🎯 Nail Park Lip Trajectory &amp; Rails</span>
-              <span>❄️ Bonk Chasing Bears &amp; Jerrys</span>
-              <span>🚡 Finish in Base Lift Gate</span>
+              <span>🦔 <kbd>P</kbd> Porcupine Snowmobile Rescue</span>
+              <span>❄️ <kbd>F</kbd> Snowballs: freeze bears, rescue Jerrys &amp; knock lift Jerrys!</span>
+              <span>🐻 Land on Bears or Moose to ride them!</span>
+              <span>🪵 Grind creek logs, drop cliffs &amp; catch Base Lift</span>
             </div>
           </div>
 

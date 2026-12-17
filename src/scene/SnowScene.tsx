@@ -201,6 +201,8 @@ function SimulationRig({
   const currentLook = useRef(new Vector3(18, 340, 0));
   const initializedCamRef = useRef(false);
   const lastWorldVersionRef = useRef(worldVersion);
+  const prevEffectiveCamRef = useRef<Exclude<CameraMode, "auto">>("chase");
+  const camTransitionTimerRef = useRef(0);
 
   const orbitOffset = useRef({ yaw: 0, pitch: 0, dragging: false, lastX: 0, lastY: 0 });
 
@@ -329,6 +331,21 @@ function SimulationRig({
     const cliffBands = simCtxRef.current.world.cliffBands;
     const smoothSlopeY = sampleMountainHeight(s.x, s.z, smoothMountain, emptyKickers, cliffBands);
 
+    // Big Mountain Auto-View: Chase cam normally, smoothly sweeps out to Big Line when dropping cliffs!
+    const effectiveCamMode: Exclude<CameraMode, "auto"> =
+      cameraMode === "auto"
+        ? s.inCliffDrop || (s.cliffCamHoldTimer ?? 0) > 0
+          ? "big_line"
+          : "chase"
+        : cameraMode;
+
+    if (prevEffectiveCamRef.current !== effectiveCamMode) {
+      prevEffectiveCamRef.current = effectiveCamMode;
+      camTransitionTimerRef.current = 0.95;
+    } else if (camTransitionTimerRef.current > 0) {
+      camTransitionTimerRef.current = Math.max(0, camTransitionTimerRef.current - dt);
+    }
+
     if (replayActive && replayClip && replayCamera === "big_line") {
       // ── CINEMATIC BIG LINE CAMERA: FRONT-OF-FACE SWEEP SHOWING TRICKS, RAILS & SNOWBALLS! ──
       const sweepAzimuth =
@@ -349,7 +366,7 @@ function SimulationRig({
       // Scenic Base Chairlift boarding & ride-up angle from the open side (clear of terminal & snow!)
       desiredPos.set(s.x - 11.5, riderY + 4.4, s.z + 11.5);
       desiredLook.set(s.x, riderY + 1.4, s.z + 1.5);
-    } else if (cameraMode === "pov") {
+    } else if (effectiveCamMode === "pov") {
       // Optional First-Person GoPro POV
       const fwdX = Math.sin(s.headingRad);
       const fwdZ = -Math.cos(s.headingRad);
@@ -361,29 +378,33 @@ function SimulationRig({
         riderY + eyeH - 5.5 + pitch * 10,
         s.z - Math.cos(lookYaw) * 24,
       );
-    } else if (cameraMode === "big_line") {
+    } else if (effectiveCamMode === "big_line") {
       // ── BIG LINE CAMERA: WIDE FRONT-OF-FACE VIEW SHOWING THE STEEP WALL & SLOPE BELOW! ──
       // Pulled out wide across the valley looking up-and-across the face so you see the full
       // cliff band width, drop lips, couloir chutes, and the steep landing slope below the skier!
-      const baseAzimuth = -0.54 + yaw;
-      const dist = 52.0;
+      const isAutoCliffCam = cameraMode === "auto";
+      const baseAzimuth = (isAutoCliffCam ? -0.58 : -0.54) + yaw;
+      const dist = isAutoCliffCam ? 42.0 : 52.0;
       const camX = s.x + Math.sin(baseAzimuth) * dist;
       const camZ = s.z - Math.cos(baseAzimuth) * dist;
       const camGroundY = sampleMountainHeight(camX, camZ, smoothMountain, emptyKickers, cliffBands);
-      const lookZ = s.z - 16.0;
+      const lookZ = s.z - (isAutoCliffCam ? 9.0 : 16.0);
       const lookSnowY = sampleMountainHeight(s.x, lookZ, smoothMountain, emptyKickers, cliffBands);
-      const camY = Math.max(camGroundY + 11.5, lookSnowY + 3.5 + pitch * 12);
+      const camY = Math.max(
+        camGroundY + (isAutoCliffCam ? 9.5 : 11.5),
+        lookSnowY + (isAutoCliffCam ? 4.2 : 3.5) + pitch * 12,
+      );
 
       desiredPos.set(camX, camY, camZ);
-      // Aim slightly downhill of the skier so the skier sits in the upper-middle and the slope below is wide open!
+      // Aim cleanly at the cliff-dropping skier + landing slope below!
       desiredLook.set(
-        s.x + 2.0,
-        (smoothSlopeY + lookSnowY) * 0.5 - 2.0,
+        s.x + (isAutoCliffCam ? 1.0 : 2.0),
+        isAutoCliffCam ? riderY * 0.58 + lookSnowY * 0.42 : (smoothSlopeY + lookSnowY) * 0.5 - 2.0,
         lookZ,
       );
     } else {
       // Rock-Steady Straight-Downhill Scenic / Wide Camera — tilted cleanly DOWN the steep slope!
-      const isWide = cameraMode === "wide";
+      const isWide = effectiveCamMode === "wide";
       const backDist = isWide ? 22.0 : 15.5;
       const camHeight = isWide ? 15.5 : 11.4;
       const lookAheadZ = isWide ? 34.0 : 26.0;
@@ -417,22 +438,25 @@ function SimulationRig({
       camera.lookAt(currentLook.current);
       initializedCamRef.current = true;
     } else {
-      // Silky-smooth low-frequency scene glide (lateral X damped gently so carving across the slope feels like a stage!)
-      const posLerp = cameraMode === "pov" ? expDamp(18, dt) : expDamp(4.8, dt);
-      const lookLerp = cameraMode === "pov" ? expDamp(16, dt) : expDamp(5.2, dt);
-      if (cameraMode !== "pov" && s.phase !== "lift_load") {
-        camera.position.x += (desiredPos.x - camera.position.x) * expDamp(2.8, dt);
+      // Silky-smooth low-frequency scene glide (extra-silky sweep when Auto-View transitions chase <-> big_line!)
+      const inCamSweep = camTransitionTimerRef.current > 0;
+      const posLerp =
+        effectiveCamMode === "pov" ? expDamp(18, dt) : expDamp(inCamSweep ? 3.5 : 4.8, dt);
+      const lookLerp =
+        effectiveCamMode === "pov" ? expDamp(16, dt) : expDamp(inCamSweep ? 4.2 : 5.2, dt);
+      if (effectiveCamMode !== "pov" && s.phase !== "lift_load") {
+        camera.position.x += (desiredPos.x - camera.position.x) * expDamp(inCamSweep ? 3.0 : 2.8, dt);
         camera.position.y += (desiredPos.y - camera.position.y) * posLerp;
-        camera.position.z += (desiredPos.z - camera.position.z) * expDamp(7.5, dt);
-        currentLook.current.x += (desiredLook.x - currentLook.current.x) * expDamp(3.2, dt);
+        camera.position.z += (desiredPos.z - camera.position.z) * expDamp(inCamSweep ? 3.8 : 7.5, dt);
+        currentLook.current.x += (desiredLook.x - currentLook.current.x) * expDamp(inCamSweep ? 4.0 : 3.2, dt);
         currentLook.current.y += (desiredLook.y - currentLook.current.y) * lookLerp;
-        currentLook.current.z += (desiredLook.z - currentLook.current.z) * expDamp(7.5, dt);
+        currentLook.current.z += (desiredLook.z - currentLook.current.z) * expDamp(inCamSweep ? 4.5 : 7.5, dt);
       } else {
         camera.position.lerp(desiredPos, posLerp);
         currentLook.current.lerp(desiredLook, lookLerp);
       }
       // Guarantee camera ALWAYS stays cleanly above the snow surface during every transition!
-      if (cameraMode !== "pov") {
+      if (effectiveCamMode !== "pov") {
         const camFloorY =
           sampleMountainHeight(camera.position.x, camera.position.z, smoothMountain, emptyKickers, cliffBands) + 3.8;
         if (camera.position.y < camFloorY) {
@@ -442,19 +466,19 @@ function SimulationRig({
       camera.lookAt(currentLook.current);
     }
 
-    // Locked constant FOV (zero speed-warping or boost-zoom pulsing!)
+    // Locked constant FOV (smooth transition between Auto Chase & Big Line!)
     if ("fov" in camera && typeof camera.fov === "number") {
       const targetFov = replayActive
         ? 56
-        : cameraMode === "pov"
+        : effectiveCamMode === "pov"
           ? 78
-          : cameraMode === "wide"
+          : effectiveCamMode === "wide"
             ? 64
-            : cameraMode === "big_line"
+            : effectiveCamMode === "big_line"
               ? 64
               : 60;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
-        camera.fov += (targetFov - camera.fov) * expDamp(6.0, dt);
+        camera.fov += (targetFov - camera.fov) * expDamp(5.0, dt);
         camera.updateProjectionMatrix();
       }
     }
@@ -544,11 +568,12 @@ function SceneBridge() {
         simPaused={props.simPaused}
       />
 
-      {/* Racing Gates, Park Rails, Jerrys, Bears, Snowball Orbs & Flying Snowballs */}
+      {/* Racing Gates, Park Rails, Jerrys, Lift Jerrys, Bears, Moose, Snowmobile & Snowballs */}
       <MountainEntities
         key={`entities-${props.worldVersion}`}
         config={props.mountain}
         simCtxRef={props.simCtxRef}
+        simStateRef={props.simStateRef}
       />
 
       {/* 3D Articulated Skier / Custom-Shape Snowboarder + Spray + Frost Shield */}

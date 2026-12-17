@@ -1,9 +1,11 @@
 import type {
   BearAgent,
   CliffBand,
+  CreekCanyon,
   JerryAgent,
   JerryArchetype,
   KickerRamp,
+  LiftJerryAgent,
   MooseAgent,
   MountainConfig,
   ParkRail,
@@ -23,6 +25,9 @@ export const LIFT_X = 24;
 export const SUMMIT_LIFT_Z = 24;
 export const BASE_LIFT_Z = -1134;
 export const LIFT_CORRAL_HALF_WIDTH = 10.5;
+export const LIFT_CABLE_HALF_SPAN = 1.65;
+export const LIFT_CABLE_CLEARANCE = 7.4;
+export const LIFT_CHAIR_COUNT = 26;
 
 export interface TerrainSample {
   height: number;
@@ -82,7 +87,9 @@ export interface MountainWorld {
   kickers: KickerRamp[];
   gates: RacingGate[];
   rails: ParkRail[];
+  creeks: CreekCanyon[];
   jerrys: JerryAgent[];
+  liftJerrys: LiftJerryAgent[];
   bears: BearAgent[];
   moose: MooseAgent[];
   pickups: SnowballPickup[];
@@ -135,11 +142,16 @@ function createTerrainShape(rng: () => number): TerrainShape {
 }
 
 let activeTerrainShape: TerrainShape = createTerrainShape(mulberry32(4207));
+let activeCreeks: CreekCanyon[] = [];
 
 export function setActiveTerrainShape(shape?: TerrainShape): void {
   if (shape) {
     activeTerrainShape = shape;
   }
+}
+
+export function setActiveCreeks(creeks: CreekCanyon[] = []): void {
+  activeCreeks = creeks;
 }
 
 /**
@@ -216,6 +228,21 @@ function overlapsCliffZone(
 ): boolean {
   for (const cb of cliffBands) {
     if (zEnd <= cb.z + padUp && zStart >= cb.z - padDown) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function overlapsCreekZone(
+  zStart: number,
+  zEnd: number,
+  creeks: CreekCanyon[],
+  pad = 7.5,
+): boolean {
+  for (const c of creeks) {
+    const half = c.widthZ * 0.5 + pad;
+    if (zEnd <= c.zCenter + half && zStart >= c.zCenter - half) {
       return true;
     }
   }
@@ -468,10 +495,20 @@ export function sampleMountainHeight(
 
   const kicker = sampleKickerOffset(x, clampedZ, kickers);
   const cliff = sampleCliffBandsOffset(x, clampedZ, cliffBands);
+  let creekDrop = 0;
+  for (let i = 0; i < activeCreeks.length; i++) {
+    const c = activeCreeks[i];
+    const u = (clampedZ - c.zCenter) / (c.widthZ * 0.42);
+    if (Math.abs(u) < 3.6) {
+      creekDrop += c.depthM * Math.exp(-(u * u));
+    }
+  }
+
   const mogul = sampleMogulWave(x, clampedZ, centerX, runMask, config);
+  const mogulSuppress = Math.max(kicker.dy * 0.9, cliff.lipZone, creekDrop * 0.55);
   const mogulEffective =
-    kicker.dy > 0.12 || cliff.lipZone > 0.15
-      ? mogul.dy * Math.max(0, 1 - Math.max(kicker.dy * 0.9, cliff.lipZone))
+    mogulSuppress > 0.12
+      ? mogul.dy * Math.max(0, 1 - mogulSuppress)
       : mogul.dy;
 
   return (
@@ -483,7 +520,8 @@ export function sampleMountainHeight(
     undulation +
     kicker.dy +
     cliff.dy +
-    mogulEffective
+    mogulEffective -
+    creekDrop
   );
 }
 
@@ -550,7 +588,7 @@ export function sampleMountain(
 }
 
 /**
- * Sample vertical height offset of a rail (rainbow arch vs flat-down tube/box)
+ * Sample vertical height offset of a rail (rainbow arch vs flat-down tube/box vs straight creek bridge log)
  */
 export function sampleRailSurfaceY(
   rail: ParkRail,
@@ -559,10 +597,39 @@ export function sampleRailSurfaceY(
   kickers: KickerRamp[],
   cliffBands: CliffBand[] = EMPTY_CLIFFS,
 ): number {
-  const t = Math.max(0, Math.min(1, (rail.zStart - z) / rail.length));
+  const t = Math.max(0, Math.min(1, (rail.zStart - z) / Math.max(0.01, rail.length)));
+  if (rail.isCreekLog) {
+    const yStart = sampleMountainHeight(rail.x, rail.zStart, config, kickers, cliffBands);
+    const yEnd = sampleMountainHeight(rail.x, rail.zEnd, config, kickers, cliffBands);
+    return yStart + (yEnd - yStart) * t + rail.heightOffset;
+  }
   const groundY = sampleMountainHeight(rail.x, z, config, kickers, cliffBands);
   const arch = rail.style === "rainbow" ? Math.sin(t * Math.PI) * 1.15 : 0;
   return groundY + rail.heightOffset + arch;
+}
+
+/**
+ * Computes the exact 3D world position of an uphill chairlift seat (matches SkiLiftSystem.tsx!)
+ */
+export function getUphillChairWorldPos(
+  chairIndex: number,
+  liftPhase: number,
+  config: MountainConfig,
+  kickers: KickerRamp[],
+  cliffBands: CliffBand[] = EMPTY_CLIFFS,
+): { x: number; y: number; z: number } {
+  const halfCount = LIFT_CHAIR_COUNT / 2;
+  const rawT = (chairIndex / halfCount + liftPhase) % 1;
+  const t = rawT < 0 ? rawT + 1 : rawT;
+  const z = BASE_LIFT_Z + (SUMMIT_LIFT_Z - BASE_LIFT_Z) * t;
+  const groundY = sampleMountainHeight(LIFT_X, z, config, kickers, cliffBands);
+  const terminalDip = Math.min(1, Math.min(t * 18, (1 - t) * 18));
+  const cableY = groundY + 4.8 + terminalDip * (LIFT_CABLE_CLEARANCE - 4.8);
+  return {
+    x: LIFT_X + LIFT_CABLE_HALF_SPAN,
+    y: cableY - 2.35,
+    z,
+  };
 }
 
 const JERRY_OUTFITS: { suit: string; accent: string }[] = [
@@ -712,6 +779,7 @@ export function generateMountainWorld(
   // Randomize the entire mountain's sweeping S-curves, pitch headwalls, snow rollers & alpine spines!
   const terrainShape = createTerrainShape(rng);
   activeTerrainShape = terrainShape;
+  activeCreeks = [];
 
   const isBigMountain = rideStyle === "big_mtn";
   const isPark = rideStyle === "park";
@@ -723,8 +791,187 @@ export function generateMountainWorld(
       ? parkCourse!.kickers
       : generateKickers(rng);
 
-  // ── 1. Terrain Park Rails, Fun-Boxes, Arcade Rails (20!) & Big Mtn Fallen Timber Logs! ──
-  const rails: ParkRail[] = isPark ? [...parkCourse!.rails] : [];
+  // ── 0. Mountain Creeks / Mini-Canyons with Grindable Fallen Bridge Logs! ──
+  const creeks: CreekCanyon[] = [];
+  const creekTargets = isPark ? [-480, -820] : [-245, -595, -845];
+  const creekOffsets = [0, 18, -18, 34, -34, 52, -52, 70, -70];
+  let creekRailId = 700;
+
+  const overlapsKickerZRange = (zStart: number, zEnd: number): boolean => {
+    for (const k of kickers) {
+      const kTop = k.z + 8;
+      const kBot = (k.landingZEnd ?? k.z - k.length - 16) - 4;
+      if (zEnd <= kTop && zStart >= kBot) return true;
+    }
+    return false;
+  };
+
+  for (let cIdx = 0; cIdx < creekTargets.length; cIdx++) {
+    const baseZ = creekTargets[cIdx] + (rng() - 0.5) * 16;
+    const widthZ = 10;
+    const depthM = 4.5;
+    let chosenZ = baseZ;
+    let bestScore = -Infinity;
+
+    for (const off of creekOffsets) {
+      const candZ = baseZ + off;
+      if (candZ > -110 || candZ < -940) continue;
+      if (overlapsCreekZone(candZ + widthZ, candZ - widthZ, creeks, 35)) continue;
+      const hitsCliff = overlapsCliffZone(candZ + 12, candZ - 12, cliffBands, 14, 28);
+      const hitsKicker = overlapsKickerZRange(candZ + 8, candZ - 8);
+      if (!hitsCliff && !hitsKicker) {
+        chosenZ = candZ;
+        bestScore = 1000;
+        break;
+      }
+      const score = (hitsCliff ? -500 : 0) + (hitsKicker ? -100 : 0) - Math.abs(off);
+      if (score > bestScore) {
+        bestScore = score;
+        chosenZ = candZ;
+      }
+    }
+
+    let logX = Math.max(-24, Math.min(12, getTrailCenterX(chosenZ) + (rng() - 0.5) * 6));
+    if (Math.abs(logX - LIFT_X) < 8) logX = LIFT_X - 10;
+    const railId = creekRailId++;
+    creeks.push({
+      id: cIdx,
+      zCenter: chosenZ,
+      widthZ,
+      depthM,
+      logX,
+      logWidth: 1.5,
+      railId,
+      waterColor: "#0ea5e9",
+    });
+  }
+  activeCreeks = creeks;
+
+  // ── 1. Terrain Park Rails, Fun-Boxes, Rail-to-Rail Transfers, Creek Logs & Big Mtn Logs! ──
+  const rails: ParkRail[] = isPark
+    ? parkCourse!.rails.filter((r) => !overlapsCreekZone(r.zStart, r.zEnd, creeks, 6))
+    : [];
+
+  // Add sturdy fallen wooden bridge log over every mountain creek canyon!
+  for (const c of creeks) {
+    const zStart = c.zCenter + c.widthZ * 0.65;
+    const zEnd = c.zCenter - c.widthZ * 0.65;
+    rails.push({
+      id: c.railId,
+      x: c.logX,
+      zStart,
+      zEnd,
+      length: zStart - zEnd,
+      heightOffset: 0.75,
+      style: "log",
+      color: "#7c4a26",
+      grinded: false,
+      isCreekLog: true,
+    });
+  }
+
+  // Build 3 signature Rail-to-Rail Transition Lines (Stage 0 -> Stage 1 -> Stage 2) in Park & Arcade!
+  if (isPark || rideStyle === "arcade") {
+    let transferRailId = 500;
+    const transferAnchorZs = isPark ? [-165, -355, -675] : [-145, -395, -705];
+    const transferStageStyles: [ParkRail["style"], ParkRail["style"], ParkRail["style"]][] = [
+      ["box", "rainbow", "tube"],
+      ["tube", "box", "rainbow"],
+      ["box", "tube", "tube"],
+    ];
+    const transferStageColors: [string, string, string][] = [
+      ["#38bdf8", "#facc15", "#ec4899"],
+      ["#34d399", "#fb923c", "#a855f7"],
+      ["#22d3ee", "#facc15", "#38bdf8"],
+    ];
+
+    for (let gIdx = 0; gIdx < transferAnchorZs.length; gIdx++) {
+      const baseAnchorZ = transferAnchorZs[gIdx] + (rng() - 0.5) * 18;
+      const lens = [17, 19, 19];
+      const gaps = [5.2 + rng() * 1.4, 5.2 + rng() * 1.4];
+      const totalSpan = lens[0] + gaps[0] + lens[1] + gaps[1] + lens[2];
+      const zOffsets = [0, 24, -24, 48, -48];
+
+      let placed = false;
+      for (const zOff of zOffsets) {
+        const z0Start = baseAnchorZ + zOff;
+        const z2End = z0Start - totalSpan;
+        if (z0Start > -52 || z2End < -960) continue;
+        if (overlapsCreekZone(z0Start, z2End, creeks, 6.5)) continue;
+
+        const center = getTrailCenterX(z0Start - totalSpan * 0.5);
+        const stepDir = gIdx % 2 === 0 ? 1 : -1;
+        const step1 = stepDir * (2.0 + rng() * 1.0);
+        const step2 = (rng() < 0.65 ? stepDir : -stepDir) * (2.0 + rng() * 1.0);
+
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const laneSign = attempt % 2 === 0 ? -stepDir : stepDir;
+          const x0 = Math.max(-24, Math.min(9, center + laneSign * (4.5 + rng() * 7.0)));
+          const x1 = Math.max(-26, Math.min(11, x0 + step1));
+          const x2 = Math.max(-26, Math.min(11, x1 + step2));
+          if (
+            Math.abs(x0 - LIFT_X) < 8 ||
+            Math.abs(x1 - LIFT_X) < 8 ||
+            Math.abs(x2 - LIFT_X) < 8
+          ) {
+            continue;
+          }
+
+          const z0End = z0Start - lens[0];
+          const z1Start = z0End - gaps[0];
+          const z1End = z1Start - lens[1];
+          const z2Start = z1End - gaps[1];
+          const stages = [
+            { x: x0, zStart: z0Start, zEnd: z0End, length: lens[0] },
+            { x: x1, zStart: z1Start, zEnd: z1End, length: lens[1] },
+            { x: x2, zStart: z2Start, zEnd: z2End, length: lens[2] },
+          ];
+
+          const hitsKicker = stages.some((st) =>
+            overlapsKickerZone(st.x, st.zStart, st.zEnd, kickers, 4.4, 5, 11),
+          );
+          if (hitsKicker) continue;
+
+          // Clear any overlapping non-transfer, non-creek random rails so this signature transfer line is pristine
+          for (let ri = rails.length - 1; ri >= 0; ri--) {
+            const existing = rails[ri];
+            if (existing.isCreekLog || existing.transferGroupId !== undefined) continue;
+            const overlapsAny = stages.some(
+              (st) =>
+                st.zEnd <= existing.zStart + 7 &&
+                st.zStart >= existing.zEnd - 7 &&
+                Math.abs(st.x - existing.x) < 5.2,
+            );
+            if (overlapsAny) rails.splice(ri, 1);
+          }
+
+          const styles = transferStageStyles[gIdx % transferStageStyles.length];
+          const colors = transferStageColors[gIdx % transferStageColors.length];
+          for (let stageIdx = 0; stageIdx < 3; stageIdx++) {
+            const st = stages[stageIdx];
+            const style = styles[stageIdx];
+            rails.push({
+              id: transferRailId++,
+              x: st.x,
+              zStart: st.zStart,
+              zEnd: st.zEnd,
+              length: st.length,
+              heightOffset: style === "box" ? 0.56 : 0.68,
+              style,
+              color: colors[stageIdx],
+              grinded: false,
+              transferGroupId: gIdx + 1,
+              transferStage: stageIdx,
+            });
+          }
+          placed = true;
+          break;
+        }
+        if (placed) break;
+      }
+    }
+  }
+
   if (isBigMountain) {
     // Fallen Timber Logs placed directly in the landing aprons of the Big Mtn kickers (kicker -> log slide!)
     let logId = 300;
@@ -733,8 +980,9 @@ export function generateMountainWorld(
       const logZStart = lipZ - (10.5 + rng() * 2.5);
       const logLen = 17 + Math.round(rng() * 5);
       const logZEnd = logZStart - logLen;
-      // Don't hang a fallen tree right across a sheer vertical cliff face
+      // Don't hang a fallen tree right across a sheer vertical cliff face or creek
       if (overlapsCliffZone(logZStart, logZEnd, cliffBands, 6, 18)) return;
+      if (overlapsCreekZone(logZStart, logZEnd, creeks, 5)) return;
       const logX = Math.max(-30, Math.min(10, k.x + (rng() - 0.5) * 1.8));
       rails.push({
         id: logId++,
@@ -757,6 +1005,7 @@ export function generateMountainWorld(
         const length = 18 + Math.round(rng() * 5);
         const zEnd = z - length;
         if (overlapsCliffZone(z, zEnd, cliffBands, 12, 24)) continue;
+        if (overlapsCreekZone(z, zEnd, creeks, 6)) continue;
         const lx = Math.max(-30, Math.min(10, getTrailCenterX(z) + (rng() - 0.5) * 24));
         if (overlapsKickerZone(lx, z, zEnd, kickers, 5.5, 8, 22)) continue;
         if (overlapsRailZone(lx, z, zEnd, rails, 6.5, 10)) continue;
@@ -775,8 +1024,9 @@ export function generateMountainWorld(
       }
     }
   } else if (rideStyle === "arcade") {
-    // 18-22 Randomized Arcade Rails, Fun-Boxes & Rainbow Rails!
-    const railCount = 18 + Math.floor(rng() * 5);
+    // 14-18 Additional Randomized Arcade Rails, Fun-Boxes & Rainbow Rails (on top of the 3 signature transfer lines!)
+    let arcadeRailId = 800;
+    const railCount = 15 + Math.floor(rng() * 4);
     const railStartZ = -48 - rng() * 12;
     const railEndZ = -1008 - rng() * 18;
     const railStepZ = (railEndZ - railStartZ) / (railCount - 1);
@@ -784,6 +1034,7 @@ export function generateMountainWorld(
       const z = railStartZ + idx * railStepZ + (rng() - 0.5) * 18;
       const length = 18 + Math.round(rng() * 7);
       const zEnd = z - length;
+      if (overlapsCreekZone(z, zEnd, creeks, 6)) continue;
       const center = getTrailCenterX(z);
 
       let chosenX: number | null = null;
@@ -800,7 +1051,7 @@ export function generateMountainWorld(
       const style = pickRailStyle(rng);
       const color = PARK_RAIL_COLORS[Math.floor(rng() * PARK_RAIL_COLORS.length)];
       rails.push({
-        id: rails.length,
+        id: arcadeRailId++,
         x: chosenX,
         zStart: z,
         zEnd,
@@ -837,6 +1088,7 @@ export function generateMountainWorld(
       for (let i = 0; i < sec.count; i++) {
         const z = sec.startZ - i * sec.spacing;
         if (z < -1035) continue;
+        if (overlapsCreekZone(z + 4, z - 4, creeks, 6)) continue;
         const center = getTrailCenterX(z);
         const side = i % 2 === 0 ? sec.startSide : -sec.startSide;
         let gx = Math.max(-26, Math.min(9.5, center + side * sec.sway));
@@ -923,6 +1175,7 @@ export function generateMountainWorld(
 
     for (let i = 0; i < chuteCount; i++) {
       const z = chuteStartZ + i * chuteStepZ + (rng() - 0.5) * 32;
+      if (overlapsCreekZone(z + 6, z - 6, creeks, 6)) continue;
       const center = getTrailCenterX(z);
       const corridorW = isChutesPreset ? 8.0 + rng() * 1.6 : 9.4 + rng() * 2.0;
 
@@ -1011,6 +1264,11 @@ export function generateMountainWorld(
     }
     for (const r of rails) {
       if (Math.abs(x - r.x) < 6.5 && z <= r.zStart + 10 && z >= r.zEnd - 12) {
+        return true;
+      }
+    }
+    for (const cr of creeks) {
+      if (Math.abs(z - cr.zCenter) < cr.widthZ * 0.85 + 3.5) {
         return true;
       }
     }
@@ -1134,6 +1392,32 @@ export function generateMountainWorld(
     });
   }
 
+  // ── 4B. Arcade Chairlift Jerrys (8 colorful Jerrys riding uphill chairs!) ──
+  const liftJerrys: LiftJerryAgent[] = [];
+  if (rideStyle === "arcade") {
+    const chairSlots = [0, 2, 3, 5, 7, 8, 10, 12];
+    for (let i = 0; i < chairSlots.length; i++) {
+      const chairIndex = chairSlots[i];
+      const outfit = JERRY_OUTFITS[(i + 2) % JERRY_OUTFITS.length];
+      const pos = getUphillChairWorldPos(chairIndex, 0, config, kickers, cliffBands);
+      liftJerrys.push({
+        id: i,
+        chairIndex,
+        x: pos.x,
+        y: pos.y,
+        z: pos.z,
+        suitColor: outfit.suit,
+        accentColor: outfit.accent,
+        state: "riding",
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        tumbleRad: 0,
+        fallTimer: 0,
+      });
+    }
+  }
+
   // ── 5. Mountain Bears (Roaming timberline aprons — skipped in manicured Terrain Park!) ──
   const bearCount = isPark ? 0 : Math.max(3, Math.round((isBigMountain ? 4 : 7) * config.bearActivity));
   const bears: BearAgent[] = [];
@@ -1157,6 +1441,8 @@ export function generateMountainWorld(
       patrolDir: side === -1 ? 1 : -1,
       state: "patrol",
       stateTimer: 0,
+      freezeTimer: 0,
+      riddenTimer: 0,
       stridePhase: rng() * Math.PI * 2,
       furColor: isGrizzly ? "#5c3a21" : "#262322",
       scale: isGrizzly ? 1.18 : 1.0,
@@ -1185,6 +1471,7 @@ export function generateMountainWorld(
       homeZ: z,
       state: "graze",
       stateTimer: 0,
+      riddenTimer: 0,
       stridePhase: rng() * Math.PI * 2,
       scale: 1.05 + rng() * 0.18,
       dodged: false,
@@ -1224,7 +1511,9 @@ export function generateMountainWorld(
     kickers,
     gates,
     rails,
+    creeks,
     jerrys,
+    liftJerrys,
     bears,
     moose,
     pickups,

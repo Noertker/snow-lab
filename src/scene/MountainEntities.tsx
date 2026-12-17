@@ -8,9 +8,17 @@ import {
   InstancedMesh,
   Matrix4,
   Quaternion,
+  RepeatWrapping,
   Vector3,
 } from "three/webgpu";
-import type { CliffBand, KickerRamp, MountainConfig, ParkRail, RacingGate } from "../sim/types";
+import type {
+  CliffBand,
+  KickerRamp,
+  MountainConfig,
+  ParkRail,
+  RacingGate,
+  SnowSimState,
+} from "../sim/types";
 import {
   LIFT_X,
   sampleMountainHeight,
@@ -22,21 +30,396 @@ import type { SnowSimContext } from "../sim/snowPhysics";
 interface MountainEntitiesProps {
   config: MountainConfig;
   simCtxRef: React.MutableRefObject<SnowSimContext>;
+  simStateRef: React.MutableRefObject<SnowSimState>;
 }
 
 const MAX_PROJECTILES = 12;
 const MAX_BURSTS = 28;
 
+/**
+ * Procedural natural pine-bark CanvasTexture for fallen timber logs & creek-bridge logs.
+ */
+function createPineBarkTexture(): CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.fillStyle = "#5a3820";
+  ctx.fillRect(0, 0, 128, 256);
+
+  // Longitudinal bark ridges & dark furrows
+  for (let x = 0; x < 128; x += 6) {
+    const shade = (x * 17) % 3;
+    ctx.fillStyle = shade === 0 ? "#472a15" : shade === 1 ? "#6b4427" : "#3e2311";
+    ctx.fillRect(x, 0, 3 + (x % 3), 256);
+  }
+  // Organic knots & horizontal bark cracks
+  ctx.fillStyle = "#2f190b";
+  for (let i = 0; i < 28; i++) {
+    const bx = (i * 41) % 120;
+    const by = (i * 73) % 246;
+    ctx.fillRect(bx, by, 8 + (i % 6), 2);
+  }
+  // Subtle frost flecks caught in bark grooves
+  ctx.fillStyle = "rgba(241, 248, 255, 0.36)";
+  for (let i = 0; i < 22; i++) {
+    const fx = (i * 59) % 122;
+    const fy = (i * 31) % 250;
+    ctx.fillRect(fx, fy, 4, 8);
+  }
+
+  const tex = new CanvasTexture(canvas);
+  tex.wrapS = RepeatWrapping;
+  tex.wrapT = RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const PORCUPINE_QUILLS: { pos: [number, number, number]; rot: [number, number, number]; dark: boolean }[] = [
+  // Crown & dorsal quills fanning backward (+Z) and outward
+  { pos: [0, 0.28, -0.02], rot: [0.55, 0, 0], dark: true },
+  { pos: [-0.14, 0.25, 0.02], rot: [0.62, 0, 0.42], dark: false },
+  { pos: [0.14, 0.25, 0.02], rot: [0.62, 0, -0.42], dark: false },
+  { pos: [0, 0.24, 0.14], rot: [0.95, 0, 0], dark: false },
+  { pos: [-0.21, 0.16, 0.08], rot: [0.85, 0, 0.72], dark: true },
+  { pos: [0.21, 0.16, 0.08], rot: [0.85, 0, -0.72], dark: true },
+  { pos: [-0.13, 0.21, 0.2], rot: [1.12, 0, 0.38], dark: true },
+  { pos: [0.13, 0.21, 0.2], rot: [1.12, 0, -0.38], dark: true },
+  { pos: [0, 0.13, 0.28], rot: [1.35, 0, 0], dark: true },
+  { pos: [-0.24, 0.05, 0.18], rot: [1.1, 0, 0.96], dark: false },
+  { pos: [0.24, 0.05, 0.18], rot: [1.1, 0, -0.96], dark: false },
+  { pos: [-0.15, 0.09, 0.29], rot: [1.32, 0, 0.52], dark: false },
+  { pos: [0.15, 0.09, 0.29], rot: [1.32, 0, -0.52], dark: false },
+  { pos: [0, -0.02, 0.31], rot: [1.55, 0, 0], dark: false },
+];
+
+/**
+ * Adorable spiky 3D Rescue Porcupine with warm brown round body, cream/dark cone quills,
+ * cute snout + button nose, and bright blue ski goggles!
+ */
+function PorcupineCharacter({ cheering = false }: { cheering?: boolean }) {
+  return (
+    <group>
+      {/* Plump Warm-Brown Body */}
+      <mesh scale={[1.05, 0.92, 1.18]}>
+        <sphereGeometry args={[0.28, 12, 10]} />
+        <meshStandardMaterial color="#6b4226" roughness={0.88} />
+      </mesh>
+      {/* Soft Cream Belly */}
+      <mesh position={[0, -0.06, -0.1]} scale={[0.78, 0.72, 0.85]}>
+        <sphereGeometry args={[0.24, 10, 8]} />
+        <meshStandardMaterial color="#c49a6c" roughness={0.85} />
+      </mesh>
+      {/* Cute Pointed Snout + Shiny Black Button Nose (facing -Z forward!) */}
+      <mesh position={[0, 0.03, -0.32]} rotation={[-Math.PI / 2, 0, 0]}>
+        <coneGeometry args={[0.13, 0.22, 8]} />
+        <meshStandardMaterial color="#d8b58a" roughness={0.82} />
+      </mesh>
+      <mesh position={[0, 0.04, -0.43]}>
+        <sphereGeometry args={[0.045, 8, 8]} />
+        <meshStandardMaterial color="#0f172a" roughness={0.25} />
+      </mesh>
+      {/* Cute Round Ears */}
+      <mesh position={[-0.17, 0.21, -0.14]}>
+        <sphereGeometry args={[0.065, 8, 8]} />
+        <meshStandardMaterial color="#56341d" roughness={0.9} />
+      </mesh>
+      <mesh position={[0.17, 0.21, -0.14]}>
+        <sphereGeometry args={[0.065, 8, 8]} />
+        <meshStandardMaterial color="#56341d" roughness={0.9} />
+      </mesh>
+      {/* Bright Blue Ski Goggles! */}
+      <mesh position={[0, 0.12, -0.255]}>
+        <boxGeometry args={[0.27, 0.1, 0.09]} />
+        <meshStandardMaterial
+          color="#38bdf8"
+          emissive="#0284c7"
+          emissiveIntensity={0.65}
+          roughness={0.14}
+          metalness={0.75}
+        />
+      </mesh>
+      {/* Goggle Strap */}
+      <mesh position={[0, 0.12, -0.12]}>
+        <cylinderGeometry args={[0.23, 0.23, 0.045, 12]} />
+        <meshStandardMaterial color="#0f172a" roughness={0.6} />
+      </mesh>
+      {/* Bristling Dark-and-Cream Spiky Cone Quills! */}
+      {PORCUPINE_QUILLS.map((q, i) => (
+        <group key={i} position={q.pos} rotation={q.rot}>
+          <mesh position={[0, 0.13, 0]}>
+            <coneGeometry args={[0.042, 0.3, 5]} />
+            <meshStandardMaterial color={q.dark ? "#2c180e" : "#fef3c7"} roughness={0.75} />
+          </mesh>
+          <mesh position={[0, 0.24, 0]}>
+            <coneGeometry args={[0.02, 0.11, 5]} />
+            <meshStandardMaterial color={q.dark ? "#fde68a" : "#2c180e"} roughness={0.7} />
+          </mesh>
+        </group>
+      ))}
+      {/* Cute Little Paws (either gripping handlebars or cheering up in the air!) */}
+      <mesh
+        position={[-0.22, cheering ? 0.16 : -0.06, cheering ? -0.1 : -0.24]}
+        rotation={[cheering ? -0.6 : 0.7, 0, cheering ? 0.65 : 0.2]}
+      >
+        <capsuleGeometry args={[0.052, 0.16, 4, 6]} />
+        <meshStandardMaterial color="#4a2c17" roughness={0.88} />
+      </mesh>
+      <mesh
+        position={[0.22, cheering ? 0.16 : -0.06, cheering ? -0.1 : -0.24]}
+        rotation={[cheering ? -0.6 : 0.7, 0, cheering ? -0.65 : -0.2]}
+      >
+        <capsuleGeometry args={[0.052, 0.16, 4, 6]} />
+        <meshStandardMaterial color="#4a2c17" roughness={0.88} />
+      </mesh>
+    </group>
+  );
+}
+
+/**
+ * Bright Red-and-Gold Porcupine Rescue Snowmobile driven by simStateRef.current.porcupineRescue!
+ * Features twin front skis, rubber track, slanted tinted windshield, handlebars,
+ * spinning glowing amber rescue beacon, and 2 adorable spiky porcupines!
+ */
+function PorcupineSnowmobileMesh({
+  simStateRef,
+}: {
+  simStateRef: React.MutableRefObject<SnowSimState>;
+}) {
+  const rootRef = useRef<Group>(null);
+  const chassisRef = useRef<Group>(null);
+  const beaconSpinRef = useRef<Group>(null);
+  const rearPorcupineRef = useRef<Group>(null);
+  const frontPorcupineRef = useRef<Group>(null);
+
+  useFrame(({ clock }, delta) => {
+    const grp = rootRef.current;
+    if (!grp) return;
+    const pr = simStateRef.current.porcupineRescue;
+    if (!pr || !pr.active) {
+      grp.visible = false;
+      return;
+    }
+
+    const dt = Math.min(delta, 0.06);
+    const t = clock.elapsedTime;
+    grp.visible = true;
+    grp.position.set(pr.x, pr.y, pr.z);
+    grp.rotation.order = "YXZ";
+    grp.rotation.set(0, -pr.headingRad, 0);
+
+    if (chassisRef.current) {
+      // Lively snowmobile engine rumble & snow bump bounce
+      chassisRef.current.position.y = Math.abs(Math.sin(pr.treadPhase * 2.5 + t * 14)) * 0.045;
+      chassisRef.current.rotation.x = Math.sin(t * 10) * 0.022;
+    }
+    if (beaconSpinRef.current) {
+      beaconSpinRef.current.rotation.y += dt * 10.5;
+    }
+    if (rearPorcupineRef.current) {
+      // Rear rack porcupine bounces and cheers happily!
+      rearPorcupineRef.current.position.y = 0.98 + Math.abs(Math.sin(t * 9.5)) * 0.14;
+      rearPorcupineRef.current.rotation.z = Math.sin(t * 8.5) * 0.16;
+    }
+    if (frontPorcupineRef.current) {
+      // Front navigator porcupine leans playfully into the drive!
+      frontPorcupineRef.current.rotation.z = Math.sin(t * 6.0) * 0.1;
+    }
+  });
+
+  return (
+    <group ref={rootRef} visible={false}>
+      <group ref={chassisRef}>
+        {/* ── BLACK RUBBER TRACK TUNNEL & BOGIE WHEELS (REAR UNDERCARRIAGE) ── */}
+        <mesh position={[0, 0.22, 0.34]}>
+          <boxGeometry args={[0.72, 0.32, 1.72]} />
+          <meshStandardMaterial color="#111827" roughness={0.92} />
+        </mesh>
+        {/* Side Bogie Wheels along the track */}
+        {[-0.38, 0.38].map((sx, sIdx) =>
+          [-0.28, 0.24, 0.78].map((tz, zIdx) => (
+            <mesh
+              key={`wheel-${sIdx}-${zIdx}`}
+              position={[sx, 0.18, tz]}
+              rotation={[0, 0, Math.PI / 2]}
+            >
+              <cylinderGeometry args={[0.13, 0.13, 0.06, 10]} />
+              <meshStandardMaterial color="#475569" roughness={0.5} metalness={0.55} />
+            </mesh>
+          )),
+        )}
+
+        {/* ── FRONT TWIN STEERING SKIS & SUSPENSION A-ARMS ── */}
+        {[-0.64, 0.64].map((sx, idx) => (
+          <group key={`ski-${idx}`} position={[sx, 0.06, -1.12]}>
+            {/* Flat Runner Blade */}
+            <mesh>
+              <boxGeometry args={[0.2, 0.055, 1.38]} />
+              <meshStandardMaterial color="#1e293b" roughness={0.38} metalness={0.35} />
+            </mesh>
+            {/* Gold Racing Ski Accent Strip */}
+            <mesh position={[0, 0.032, 0]}>
+              <boxGeometry args={[0.1, 0.015, 1.24]} />
+              <meshStandardMaterial color="#facc15" roughness={0.35} />
+            </mesh>
+            {/* Upturned Curved Ski Tip (-Z) */}
+            <mesh position={[0, 0.11, -0.78]} rotation={[0.52, 0, 0]}>
+              <boxGeometry args={[0.2, 0.05, 0.34]} />
+              <meshStandardMaterial color="#ef4444" roughness={0.38} />
+            </mesh>
+            {/* Metallic Suspension Strut up to Nose */}
+            <mesh position={[sx > 0 ? -0.18 : 0.18, 0.25, 0.14]} rotation={[0, 0, sx > 0 ? 0.58 : -0.58]}>
+              <cylinderGeometry args={[0.04, 0.04, 0.58, 6]} />
+              <meshStandardMaterial color="#facc15" metalness={0.5} roughness={0.35} />
+            </mesh>
+          </group>
+        ))}
+
+        {/* ── BRIGHT RED-AND-GOLD RESCUE SNOWMOBILE CHASSIS & NOSE COWL ── */}
+        {/* Main Lower Tunnel Deck */}
+        <mesh position={[0, 0.45, 0.18]}>
+          <boxGeometry args={[0.98, 0.24, 2.35]} />
+          <meshStandardMaterial color="#dc2626" roughness={0.36} metalness={0.22} />
+        </mesh>
+        {/* Sculpted Front Red Hood */}
+        <mesh position={[0, 0.66, -0.82]} rotation={[0.22, 0, 0]}>
+          <boxGeometry args={[0.92, 0.38, 1.18]} />
+          <meshStandardMaterial color="#ef4444" roughness={0.3} metalness={0.25} />
+        </mesh>
+        {/* Tapered Front Bumper Nose */}
+        <mesh position={[0, 0.48, -1.48]} rotation={[0.38, 0, 0]}>
+          <boxGeometry args={[0.78, 0.24, 0.38]} />
+          <meshStandardMaterial color="#f59e0b" roughness={0.35} metalness={0.3} />
+        </mesh>
+        {/* Gold Rescue Side Stripes */}
+        {[-0.5, 0.5].map((sx, idx) => (
+          <mesh key={`stripe-${idx}`} position={[sx, 0.48, 0.12]}>
+            <boxGeometry args={[0.03, 0.11, 2.15]} />
+            <meshStandardMaterial color="#facc15" emissive="#d97706" emissiveIntensity={0.25} roughness={0.3} />
+          </mesh>
+        ))}
+        {/* Crisp White Rescue Cross Emblem on Hood */}
+        <mesh position={[0, 0.87, -0.92]} rotation={[0.22, 0, 0]}>
+          <boxGeometry args={[0.34, 0.025, 0.11]} />
+          <meshStandardMaterial color="#ffffff" roughness={0.35} />
+        </mesh>
+        <mesh position={[0, 0.87, -0.92]} rotation={[0.22, 0, 0]}>
+          <boxGeometry args={[0.11, 0.025, 0.34]} />
+          <meshStandardMaterial color="#ffffff" roughness={0.35} />
+        </mesh>
+        {/* Twin Glowing LED Headlights */}
+        {[-0.24, 0.24].map((hx, idx) => (
+          <mesh key={`hl-${idx}`} position={[hx, 0.64, -1.42]}>
+            <sphereGeometry args={[0.1, 10, 10]} />
+            <meshStandardMaterial color="#fef9c3" emissive="#fde047" emissiveIntensity={2.2} />
+          </mesh>
+        ))}
+
+        {/* ── SLANTED TINTED WINDSHIELD ── */}
+        <mesh position={[0, 1.04, -0.68]} rotation={[-0.56, 0, 0]}>
+          <boxGeometry args={[0.84, 0.56, 0.05]} />
+          <meshStandardMaterial
+            color="#38bdf8"
+            emissive="#0369a1"
+            emissiveIntensity={0.3}
+            roughness={0.1}
+            metalness={0.5}
+            transparent
+            opacity={0.62}
+          />
+        </mesh>
+
+        {/* ── STEERING COLUMN & HANDLEBARS WITH YELLOW HANDGUARDS ── */}
+        <mesh position={[0, 0.88, -0.48]} rotation={[-0.3, 0, 0]}>
+          <cylinderGeometry args={[0.045, 0.045, 0.42, 6]} />
+          <meshStandardMaterial color="#334155" metalness={0.7} roughness={0.35} />
+        </mesh>
+        <mesh position={[0, 1.05, -0.44]} rotation={[0, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[0.032, 0.032, 0.96, 8]} />
+          <meshStandardMaterial color="#1e293b" metalness={0.6} roughness={0.4} />
+        </mesh>
+        {[-0.44, 0.44].map((gx, idx) => (
+          <mesh key={`guard-${idx}`} position={[gx, 1.07, -0.5]}>
+            <boxGeometry args={[0.16, 0.1, 0.06]} />
+            <meshStandardMaterial color="#facc15" roughness={0.35} />
+          </mesh>
+        ))}
+
+        {/* ── PADDED DOUBLE SEAT & REAR CARGO RESCUE RACK ── */}
+        <mesh position={[0, 0.68, 0.2]}>
+          <boxGeometry args={[0.66, 0.24, 1.18]} />
+          <meshStandardMaterial color="#1e293b" roughness={0.78} />
+        </mesh>
+        <mesh position={[0, 0.81, 0.2]}>
+          <boxGeometry args={[0.54, 0.05, 1.12]} />
+          <meshStandardMaterial color="#f59e0b" roughness={0.65} />
+        </mesh>
+        {/* Rear Gold Tubular Cargo Rack */}
+        <mesh position={[0, 0.64, 1.06]}>
+          <boxGeometry args={[0.88, 0.1, 0.56]} />
+          <meshStandardMaterial color="#facc15" metalness={0.45} roughness={0.35} />
+        </mesh>
+
+        {/* ── GLOWING SPINNING AMBER RESCUE BEACON LIGHT ON BACK RACK ── */}
+        <group position={[0.32, 0.72, 1.24]}>
+          <mesh position={[0, 0.42, 0]}>
+            <cylinderGeometry args={[0.035, 0.04, 0.84, 6]} />
+            <meshStandardMaterial color="#cbd5e1" metalness={0.75} roughness={0.3} />
+          </mesh>
+          {/* Translucent Amber Beacon Dome */}
+          <mesh position={[0, 0.92, 0]}>
+            <cylinderGeometry args={[0.16, 0.18, 0.28, 12]} />
+            <meshStandardMaterial
+              color="#fbbf24"
+              emissive="#f59e0b"
+              emissiveIntensity={1.6}
+              transparent
+              opacity={0.72}
+              roughness={0.15}
+            />
+          </mesh>
+          {/* Spinning Bright Beacon Core Reflector */}
+          <group ref={beaconSpinRef} position={[0, 0.92, 0]}>
+            <mesh>
+              <boxGeometry args={[0.26, 0.18, 0.08]} />
+              <meshStandardMaterial
+                color="#fef08a"
+                emissive="#facc15"
+                emissiveIntensity={2.8}
+              />
+            </mesh>
+          </group>
+        </group>
+
+        {/* ── PORCUPINE #1: FRONT NAVIGATOR / DRIVER BEHIND WINDSHIELD! ── */}
+        <group ref={frontPorcupineRef} position={[0, 0.94, -0.58]} scale={[0.92, 0.92, 0.92]}>
+          <PorcupineCharacter />
+        </group>
+
+        {/* ── PORCUPINE #2: CHEERING ON THE REAR RESCUE RACK! ── */}
+        <group ref={rearPorcupineRef} position={[-0.14, 0.98, 1.06]} scale={[0.96, 0.96, 0.96]}>
+          <PorcupineCharacter cheering />
+        </group>
+      </group>
+    </group>
+  );
+}
+
 function ParkRailMesh({
   rail,
   config,
   simCtxRef,
+  barkTex,
 }: {
   rail: ParkRail;
   config: MountainConfig;
   simCtxRef: React.MutableRefObject<SnowSimContext>;
+  barkTex: CanvasTexture;
 }) {
   const isLog = rail.style === "log";
+  const isCreekLog = Boolean(rail.isCreekLog);
   const segments = useMemo(() => {
     const kickers = simCtxRef.current.world.kickers;
     const cliffBands = simCtxRef.current.world.cliffBands;
@@ -80,58 +463,109 @@ function ParkRailMesh({
       len: Math.hypot(zBot - zTop, yBot - yTop),
       pitch,
       stumpY: sampleMountainHeight(rail.x, rail.zStart + 0.3, config, kickers, cliffBands),
+      endY: sampleMountainHeight(rail.x, rail.zEnd - 0.2, config, kickers, cliffBands),
     };
   }, [rail, config, simCtxRef]);
 
   const isBox = rail.style === "box";
 
   if (isLog) {
+    const baseRadius = isCreekLog ? 0.64 : 0.45;
+    const taperSpan = isCreekLog ? 0.12 : 0.24;
+    const lastSeg = segments[segments.length - 1];
     return (
       <group>
-        {/* Snapped Pine Root-Wad / Broken Stump at Uphill End of the Fallen Log */}
-        <group position={[rail.x, entryLip.stumpY + 0.35, rail.zStart + 0.3]}>
+        {/* Snapped Pine Root-Wad / Broken Stump at Uphill Bank End of the Fallen Log */}
+        <group position={[rail.x, entryLip.stumpY + (isCreekLog ? 0.46 : 0.35), rail.zStart + 0.35]}>
           <mesh rotation={[0.25, 0.4, 0.15]}>
-            <dodecahedronGeometry args={[0.62, 0]} />
+            <dodecahedronGeometry args={[isCreekLog ? 0.88 : 0.62, 0]} />
             <meshStandardMaterial color="#4a2e19" roughness={0.95} />
           </mesh>
           <mesh position={[0, 0.25, -0.35]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.36, 0.46, 0.4, 8]} />
-            <meshStandardMaterial color="#c9a57a" roughness={0.85} />
+            <cylinderGeometry args={[baseRadius * 0.82, baseRadius * 0.96, 0.42, 10]} />
+            <meshStandardMaterial color="#d8b484" roughness={0.85} />
           </mesh>
         </group>
 
-        {/* Segmented Terrain-Following Fallen Alpine Timber Trunk! */}
+        {/* Bright Guide Wands at Creek-Bridge Log Entry so Kids Immediately Spot the Bridge! */}
+        {isCreekLog &&
+          [-1, 1].map((side) => (
+            <group
+              key={`creek-wand-${side}`}
+              position={[rail.x + side * (baseRadius + 0.55), entryLip.stumpY, rail.zStart + 0.6]}
+            >
+              <mesh position={[0, 1.15, 0]}>
+                <cylinderGeometry args={[0.055, 0.055, 2.3, 6]} />
+                <meshStandardMaterial color="#f59e0b" roughness={0.4} />
+              </mesh>
+              <mesh position={[0, 2.1, 0]}>
+                <boxGeometry args={[0.42, 0.3, 0.07]} />
+                <meshStandardMaterial
+                  color="#38bdf8"
+                  emissive="#0284c7"
+                  emissiveIntensity={0.85}
+                />
+              </mesh>
+            </group>
+          ))}
+
+        {/* Exposed Cut Timber Ring at Downhill End of Creek Bridge Log */}
+        {isCreekLog && lastSeg && (
+          <mesh
+            position={[rail.x, lastSeg.midY - baseRadius * 0.5, rail.zEnd - 0.05]}
+            rotation={[Math.PI / 2, 0, 0]}
+          >
+            <cylinderGeometry args={[baseRadius * 0.84, baseRadius * 0.84, 0.14, 10]} />
+            <meshStandardMaterial color="#d6b280" roughness={0.86} />
+          </mesh>
+        )}
+
+        {/* Segmented Terrain-Following / Canyon-Bridging Bark-Textured Fallen Pine Trunk! */}
         {segments.map((seg, idx) => {
-          const taper = 1 - (idx / segments.length) * 0.24;
-          const r = 0.42 * taper;
+          const taper = 1 - (idx / segments.length) * taperSpan;
+          const r = baseRadius * taper;
           return (
             <group key={idx}>
               <mesh
-                position={[rail.x, seg.midY - r * 0.55, seg.midZ]}
+                position={[rail.x, seg.midY - r * 0.56, seg.midZ]}
                 rotation={[seg.pitch + Math.PI / 2, 0, 0]}
               >
-                <cylinderGeometry args={[r * 0.94, r, seg.len + 0.22, 9]} />
-                <meshStandardMaterial color={idx % 2 === 0 ? "#5c3a21" : "#4f311b"} roughness={0.93} />
+                <cylinderGeometry args={[r * 0.96, r, seg.len + 0.24, 10]} />
+                <meshStandardMaterial
+                  map={barkTex}
+                  color={idx % 2 === 0 ? "#8a5a36" : "#784d2c"}
+                  roughness={0.92}
+                />
               </mesh>
-              {/* Subtle Snowy Cushion Banked Along the Sides of the Fallen Tree */}
+              {/* Crisp Snow Dust Strip Resting on Top of the Fallen Pine Log! */}
               <mesh
-                position={[rail.x, seg.groundY + 0.14, seg.midZ]}
+                position={[rail.x, seg.midY + (isCreekLog ? 0.06 : 0.04), seg.midZ]}
                 rotation={[seg.pitch, 0, 0]}
               >
-                <boxGeometry args={[r * 2.4, 0.34, seg.len + 0.12]} />
-                <meshStandardMaterial color="#eef6ff" roughness={0.84} />
+                <boxGeometry args={[r * 1.18, 0.075, seg.len + 0.14]} />
+                <meshStandardMaterial color="#f4faff" roughness={0.78} />
               </mesh>
+              {/* Snowy Bank Cushion (only on ground logs or the two anchored ends of creek bridges!) */}
+              {(!isCreekLog || idx === 0 || idx === segments.length - 1) && (
+                <mesh
+                  position={[rail.x, seg.groundY + 0.14, seg.midZ]}
+                  rotation={[seg.pitch, 0, 0]}
+                >
+                  <boxGeometry args={[r * 2.35, 0.34, seg.len + 0.12]} />
+                  <meshStandardMaterial color="#eef6ff" roughness={0.84} />
+                </mesh>
+              )}
               {/* Broken Side Stub Branches sticking naturally out below the grind surface */}
               {idx % 2 === 1 && (
                 <mesh
                   position={[
                     rail.x + (idx % 4 === 1 ? 1 : -1) * (r + 0.32),
-                    seg.midY - r * 0.7,
+                    seg.midY - r * 0.72,
                     seg.midZ,
                   ]}
                   rotation={[0.2, 0, (idx % 4 === 1 ? -1 : 1) * 1.15]}
                 >
-                  <cylinderGeometry args={[0.04, 0.09, 0.72, 5]} />
+                  <cylinderGeometry args={[0.045, 0.1, 0.76, 5]} />
                   <meshStandardMaterial color="#472b16" roughness={0.94} />
                 </mesh>
               )}
@@ -877,28 +1311,34 @@ function RacingGateMesh({
   );
 }
 
-export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
+export function MountainEntities({ config, simCtxRef, simStateRef }: MountainEntitiesProps) {
   const world = simCtxRef.current.world;
   setActiveTerrainShape(world.terrainShape);
 
   const jumpTex = useMemo(() => createJumpDeckTexture(), []);
   const cliffLipTex = useMemo(() => createCliffLipTexture(), []);
   const landingTex = useMemo(() => createLandingZoneTexture(), []);
+  const barkTex = useMemo(() => createPineBarkTexture(), []);
   useEffect(() => {
     return () => {
       jumpTex.dispose();
       cliffLipTex.dispose();
       landingTex.dispose();
+      barkTex.dispose();
     };
-  }, [jumpTex, cliffLipTex, landingTex]);
+  }, [jumpTex, cliffLipTex, landingTex, barkTex]);
 
   const jerryRefs = useRef<(Group | null)[]>([]);
   const jerryLeftArmRefs = useRef<(Group | null)[]>([]);
   const jerryRightArmRefs = useRef<(Group | null)[]>([]);
   const jerryIceRefs = useRef<(Group | null)[]>([]);
+  const liftJerryRefs = useRef<(Group | null)[]>([]);
+  const liftJerryLeftArmRefs = useRef<(Group | null)[]>([]);
+  const liftJerryRightArmRefs = useRef<(Group | null)[]>([]);
   const bearRefs = useRef<(Group | null)[]>([]);
   const bearBodyRefs = useRef<(Group | null)[]>([]);
   const bearAlertRefs = useRef<(Group | null)[]>([]);
+  const bearIceRefs = useRef<(Group | null)[]>([]);
   const mooseRefs = useRef<(Group | null)[]>([]);
   const mooseBodyRefs = useRef<(Group | null)[]>([]);
   const mooseHeadRefs = useRef<(Group | null)[]>([]);
@@ -968,23 +1408,76 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
       }
     }
 
+    // ── 2B. Update Arcade Chairlift Jerrys (riding uphill chairs, tumbling, or splatted in snow!) ──
+    const liftJerrys = ctx.world.liftJerrys ?? [];
+    for (let i = 0; i < liftJerrys.length; i++) {
+      const lj = liftJerrys[i];
+      const grp = liftJerryRefs.current[i];
+      if (!grp) continue;
+
+      grp.visible = true;
+      grp.position.set(lj.x, lj.y, lj.z);
+      const la = liftJerryLeftArmRefs.current[i];
+      const ra = liftJerryRightArmRefs.current[i];
+
+      if (lj.state === "riding") {
+        // Seated facing uphill (+Z) on the moving chairlift bench!
+        grp.rotation.set(0, Math.PI, Math.sin(t * 2.2 + lj.id) * 0.04);
+        if (la && ra) {
+          const wave = Math.sin(t * 3.8 + lj.id * 1.7) * 0.25;
+          la.rotation.set(0.55, 0, -0.35 + wave);
+          ra.rotation.set(0.55, 0, 0.35 - wave);
+        }
+      } else if (lj.state === "falling") {
+        // Tumbling head-over-heels down from the chairlift into the powder!
+        grp.rotation.set(lj.tumbleRad, Math.PI + lj.tumbleRad * 0.4, lj.tumbleRad * 0.7);
+        if (la && ra) {
+          const flail = Math.sin(t * 22 + lj.id) * 0.95;
+          la.rotation.set(0.3, 0, -1.45 + flail);
+          ra.rotation.set(0.3, 0, 1.45 - flail);
+        }
+      } else {
+        // Splatted sideways in the snow with skis akimbo!
+        grp.rotation.set(Math.PI * 0.48, lj.id * 1.37, 0.32);
+        if (la && ra) {
+          la.rotation.set(0.15, 0, -1.25);
+          ra.rotation.set(0.15, 0, 1.25);
+        }
+      }
+    }
+
     // ── 3. Update Mountain Bears ──
     for (let i = 0; i < ctx.world.bears.length; i++) {
       const b = ctx.world.bears[i];
       const grp = bearRefs.current[i];
       if (!grp) continue;
 
+      if (b.state === "disappeared") {
+        grp.visible = false;
+        continue;
+      }
+      grp.visible = true;
       grp.position.set(b.x, b.y, b.z);
       grp.rotation.set(0, -b.headingRad, 0);
 
+      const isFrozen = b.state === "frozen";
+      const shiverIntensity = isFrozen ? (b.freezeTimer < 1.5 ? 0.068 : 0.022) : 0;
+      const frostShiver = isFrozen ? Math.sin(t * 38 + b.id * 3.1) * shiverIntensity : 0;
+
       const body = bearBodyRefs.current[i];
       if (body) {
-        if (b.state === "alert") {
+        if (isFrozen) {
+          body.rotation.x = 0;
+          body.rotation.z = frostShiver;
+          body.position.y = 0.92 * b.scale;
+        } else if (b.state === "alert") {
           body.rotation.x = -0.68; // Rear up aggressively!
+          body.rotation.z = 0;
           body.position.y = 1.35 * b.scale;
-        } else if (b.state === "charge" || b.state === "carry_jerry") {
-          body.rotation.x = Math.sin(b.stridePhase) * 0.14;
-          body.position.y = (0.95 + Math.abs(Math.sin(b.stridePhase)) * 0.22) * b.scale;
+        } else if (b.state === "charge" || b.state === "carry_jerry" || b.state === "ridden") {
+          body.rotation.x = Math.sin(b.stridePhase) * (b.state === "ridden" ? 0.12 : 0.14);
+          body.rotation.z = b.state === "ridden" ? Math.sin(b.stridePhase * 0.5) * 0.06 : 0;
+          body.position.y = (0.95 + Math.abs(Math.sin(b.stridePhase)) * 0.2) * b.scale;
         } else if (b.state === "stunned") {
           body.rotation.x = 0.08;
           body.rotation.z = Math.sin(t * 14) * 0.16;
@@ -993,6 +1486,16 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
           body.rotation.x = 0;
           body.rotation.z = Math.sin(b.stridePhase) * 0.05;
           body.position.y = 0.92 * b.scale;
+        }
+      }
+
+      const iceShell = bearIceRefs.current[i];
+      if (iceShell) {
+        iceShell.visible = isFrozen;
+        if (isFrozen) {
+          iceShell.rotation.z = frostShiver * 0.65;
+          const pulse = 1.0 + Math.sin(t * 10 + b.id) * 0.025;
+          iceShell.scale.setScalar(pulse);
         }
       }
 
@@ -1015,15 +1518,18 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
 
       const body = mooseBodyRefs.current[i];
       if (body) {
-        const trotBounce = m.state === "block" ? Math.abs(Math.sin(m.stridePhase)) * 0.16 : 0;
+        const trotBounce =
+          m.state === "block" || m.state === "ridden" ? Math.abs(Math.sin(m.stridePhase)) * 0.17 : 0;
         body.position.y = (1.42 + trotBounce) * m.scale;
+        body.rotation.x = m.state === "ridden" ? Math.sin(m.stridePhase) * 0.09 : 0;
         body.rotation.z =
           m.state === "stunned" ? Math.sin(t * 12) * 0.14 : Math.sin(m.stridePhase) * 0.05;
       }
       const head = mooseHeadRefs.current[i];
       if (head) {
-        // Lower antlers aggressively when stepping into your path!
-        head.rotation.x = m.state === "block" ? 0.34 : Math.sin(t * 1.8 + m.id) * 0.08;
+        // Lower antlers aggressively when stepping into your path; steady proud gallop when ridden!
+        head.rotation.x =
+          m.state === "block" ? 0.34 : m.state === "ridden" ? 0.06 : Math.sin(t * 1.8 + m.id) * 0.08;
       }
       const alert = mooseAlertRefs.current[i];
       if (alert) {
@@ -1097,9 +1603,15 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
         />
       ))}
 
-      {/* ── 2. TERRAIN PARK RAILS & FUN-BOXES ── */}
+      {/* ── 2. TERRAIN PARK RAILS, FUN-BOXES & CREEK-BRIDGE LOGS ── */}
       {world.rails.map((rail) => (
-        <ParkRailMesh key={rail.id} rail={rail} config={config} simCtxRef={simCtxRef} />
+        <ParkRailMesh
+          key={rail.id}
+          rail={rail}
+          config={config}
+          simCtxRef={simCtxRef}
+          barkTex={barkTex}
+        />
       ))}
 
       {/* ── 2B. LAYERED 3D GRANITE CLIFF BANDS + CLEAR CORNICE DROP LIPS! ── */}
@@ -1271,6 +1783,87 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
         </group>
       ))}
 
+      {/* ── 3B. ARCADE CHAIRLIFT JERRYS (SEATED ON UPHILL CHAIRS -> TUMBLE ON SNOWBALL HIT!) ── */}
+      {(world.liftJerrys ?? []).map((lj, idx) => (
+        <group
+          key={`lift-jerry-${lj.id}`}
+          ref={(el) => {
+            liftJerryRefs.current[idx] = el;
+          }}
+          position={[lj.x, lj.y, lj.z]}
+        >
+          {/* Seated Dangling Legs (hanging off front of chair bench) */}
+          <group position={[-0.15, -0.06, -0.14]} rotation={[0.42, 0, 0]}>
+            <mesh position={[0, -0.26, 0]}>
+              <capsuleGeometry args={[0.085, 0.38, 4, 6]} />
+              <meshStandardMaterial color="#1d4ed8" roughness={0.85} />
+            </mesh>
+            {/* Tiny Dangling Left Ski! */}
+            <mesh position={[0, -0.56, -0.1]} rotation={[0.18, 0, 0]}>
+              <boxGeometry args={[0.095, 0.025, 1.18]} />
+              <meshStandardMaterial color={lj.accentColor} roughness={0.38} />
+            </mesh>
+          </group>
+          <group position={[0.15, -0.06, -0.14]} rotation={[0.42, 0, 0]}>
+            <mesh position={[0, -0.26, 0]}>
+              <capsuleGeometry args={[0.085, 0.38, 4, 6]} />
+              <meshStandardMaterial color="#1d4ed8" roughness={0.85} />
+            </mesh>
+            {/* Tiny Dangling Right Ski! */}
+            <mesh position={[0, -0.56, -0.1]} rotation={[0.18, 0, 0]}>
+              <boxGeometry args={[0.095, 0.025, 1.18]} />
+              <meshStandardMaterial color={lj.accentColor} roughness={0.38} />
+            </mesh>
+          </group>
+
+          {/* Bright Colorful Retro Jacket Torso */}
+          <mesh position={[0, 0.34, 0]}>
+            <capsuleGeometry args={[0.21, 0.36, 5, 8]} />
+            <meshStandardMaterial color={lj.suitColor} roughness={0.62} />
+          </mesh>
+
+          {/* Head + Colorful Helmet + Gaper-Gap Goggles */}
+          <group position={[0, 0.78, 0]}>
+            <mesh>
+              <sphereGeometry args={[0.16, 8, 8]} />
+              <meshStandardMaterial color="#fde68a" roughness={0.7} />
+            </mesh>
+            <mesh position={[0, 0.06, 0.03]}>
+              <sphereGeometry args={[0.175, 8, 8]} />
+              <meshStandardMaterial color={lj.accentColor} roughness={0.38} />
+            </mesh>
+            <mesh position={[0, -0.03, -0.14]}>
+              <boxGeometry args={[0.22, 0.08, 0.07]} />
+              <meshStandardMaterial color="#111827" roughness={0.2} />
+            </mesh>
+          </group>
+
+          {/* Waving / Flailing Mini-Skier Arms */}
+          <group
+            ref={(el) => {
+              liftJerryLeftArmRefs.current[idx] = el;
+            }}
+            position={[-0.24, 0.5, 0]}
+          >
+            <mesh position={[0, -0.2, 0]}>
+              <capsuleGeometry args={[0.065, 0.3, 4, 6]} />
+              <meshStandardMaterial color={lj.suitColor} roughness={0.65} />
+            </mesh>
+          </group>
+          <group
+            ref={(el) => {
+              liftJerryRightArmRefs.current[idx] = el;
+            }}
+            position={[0.24, 0.5, 0]}
+          >
+            <mesh position={[0, -0.2, 0]}>
+              <capsuleGeometry args={[0.065, 0.3, 4, 6]} />
+              <meshStandardMaterial color={lj.suitColor} roughness={0.65} />
+            </mesh>
+          </group>
+        </group>
+      ))}
+
       {/* ── 4. MOUNTAIN BEARS ── */}
       {world.bears.map((b, idx) => (
         <group
@@ -1329,6 +1922,39 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
                 <meshStandardMaterial color={b.furColor} roughness={0.94} />
               </mesh>
             ))}
+          </group>
+
+          {/* Translucent Sparkling Ice-Cube Shell Wrapping Frozen Bears! */}
+          <group
+            ref={(el) => {
+              bearIceRefs.current[idx] = el;
+            }}
+            position={[0, 1.05 * b.scale, -0.15 * b.scale]}
+            visible={false}
+          >
+            <mesh>
+              <boxGeometry args={[1.76 * b.scale, 1.98 * b.scale, 2.72 * b.scale]} />
+              <meshStandardMaterial
+                color="#7dd3fc"
+                emissive="#38bdf8"
+                emissiveIntensity={0.55}
+                roughness={0.1}
+                metalness={0.14}
+                transparent
+                opacity={0.44}
+              />
+            </mesh>
+            <mesh>
+              <boxGeometry args={[1.82 * b.scale, 2.04 * b.scale, 2.78 * b.scale]} />
+              <meshStandardMaterial
+                color="#e0f2fe"
+                emissive="#7dd3fc"
+                emissiveIntensity={0.9}
+                transparent
+                opacity={0.34}
+                wireframe
+              />
+            </mesh>
           </group>
 
           {/* Pulsing Red Danger Diamond above Charging Bear! */}
@@ -1460,6 +2086,9 @@ export function MountainEntities({ config, simCtxRef }: MountainEntitiesProps) {
           </group>
         </group>
       ))}
+
+      {/* ── 4C. PORCUPINES ON A RESCUE SNOWMOBILE! ── */}
+      <PorcupineSnowmobileMesh simStateRef={simStateRef} />
 
       {/* ── 5. FLOATING GLOWING SNOWBALL POWER-UP ORBS ── */}
       {world.pickups.map((p, idx) => (
